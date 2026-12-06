@@ -1,5 +1,7 @@
 use super::*;
 use crate::recognition::{Match, Progress};
+use crate::skin::glass;
+use discover_setup::rise;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct RecognitionState {
@@ -262,214 +264,305 @@ impl Mio {
     }
     pub(super) fn recognize_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.ui_colors();
+        let primary = color(mode, "--td-text-color-primary");
+        let secondary = color(mode, "--td-text-color-secondary");
         let busy = self.recognition.busy;
+        let listening = busy && self.recognition.microphone;
+        let still = cx.reduce_motion();
         let seconds = self.recognition.progress.seconds.load(Ordering::Relaxed);
+        let level = self
+            .recognition
+            .progress
+            .level
+            .load(Ordering::Relaxed)
+            .min(100) as f32;
+        let has_results = !self.recognition.results.is_empty();
+
+        // The stage: the orb, with the room listening around it; at rest it needs less room.
+        let room = if listening { STAGE } else { ORB + 56. };
+        let stage = div()
+            .relative()
+            .size(px(room))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(listening, |stage| {
+                // Two ripples leave the orb in turn; the ring between follows the sound.
+                let ripple = |id: &'static str, phase: f32| {
+                    div()
+                        .absolute()
+                        .inset(px(0.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(glass::glass_at(0.5))
+                        .with_animation(
+                            id,
+                            Animation::new(Duration::from_millis(2600)).repeat(),
+                            move |ring, delta| {
+                                let delta = if still { 0.5 } else { (delta + phase) % 1. };
+                                let inset = (room - ORB) / 2. * (1. - delta);
+                                ring.inset(px(inset)).opacity((1. - delta) * 0.7)
+                            },
+                        )
+                };
+                stage
+                    .child(ripple("recognize-ripple-a", 0.))
+                    .child(ripple("recognize-ripple-b", 0.5))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset(px((room - ORB) / 2. - 8. - level * 0.16))
+                            .rounded_full()
+                            .bg(glass::glass_at(0.10))
+                            .border_1()
+                            .border_color(glass::glass_at(0.32)),
+                    )
+            })
+            // At rest the orb sits in a still halo.
+            .when(!listening, |stage| {
+                stage.child(
+                    div()
+                        .absolute()
+                        .inset(px((room - ORB) / 2. - 14.))
+                        .rounded_full()
+                        .bg(glass::glass_at(0.07))
+                        .border_1()
+                        .border_color(glass::glass_at(0.16)),
+                )
+            })
+            .child(
+                gpui_kit::base::Button::new("recognize-center")
+                    .accessibility_label(self.t(if busy {
+                        "music.recognize.stopRecognize"
+                    } else {
+                        "music.recognize.startRecognize"
+                    }))
+                    .size(px(ORB))
+                    .rounded_full()
+                    // The one pale disc of the page, with dark ink, as on the player's play button.
+                    .bg(glass::disc().unwrap_or_else(|| white().opacity(0.92)))
+                    .text_color(rgb(0x232a31))
+                    .border_1()
+                    .border_color(white().opacity(0.6))
+                    .shadow(glass::dock_shadow(true))
+                    .disabled(busy && !self.recognition.microphone)
+                    .child(if busy {
+                        icon("TD-StopCircle").size(px(46.)).into_any_element()
+                    } else {
+                        icon("TD-Microphone").size(px(46.)).into_any_element()
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if busy {
+                            this.cancel_recognition(cx);
+                        } else {
+                            this.begin_recognition(None, cx);
+                        }
+                    })),
+            );
+
+        let hero = pane("recognize-hero")
+            .bg(glass::panel_fill(true))
+            .px(px(28.))
+            .py(px(26.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(stage)
+            .when(busy, |hero| {
+                hero.child(
+                    div()
+                        .text_size(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.t("music.recognize.recognizing")),
+                )
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .text_size(px(13.))
+                        .text_color(secondary)
+                        .child(self.t("music.recognize.recognizingTip")),
+                )
+                .child(
+                    div()
+                        .w(px(260.))
+                        .h(px(6.))
+                        .mt(px(16.))
+                        .rounded_full()
+                        .bg(glass::glass_at(0.18))
+                        .child(
+                            div()
+                                .w(px(260. * (seconds as f32 / 15.).clamp(0., 1.)))
+                                .h_full()
+                                .rounded_full()
+                                .bg(glass::disc().unwrap_or_else(|| white().opacity(0.92))),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(px(8.))
+                        .text_size(px(12.))
+                        .text_color(secondary)
+                        .child(format!("{seconds}s / 15s")),
+                )
+            })
+            .when(!busy && !has_results, |hero| {
+                hero.child(
+                    div()
+                        .text_size(px(24.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.t("music.recognize.tapToStart")),
+                )
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .text_size(px(14.))
+                        .text_color(secondary)
+                        .child(self.t("music.recognize.recordTip")),
+                )
+                .child(
+                    pill(
+                        "recognize-upload",
+                        self.t("music.recognize.orUpload"),
+                        Some("TD-Audio"),
+                    )
+                    .mt(px(18.))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.pick_recognition_file(window, cx)),
+                    ),
+                )
+            })
+            .when(!busy && has_results, |hero| {
+                hero.child(
+                    pill(
+                        "recognize-continue",
+                        self.t("music.recognize.continueRecognize"),
+                        Some("TD-Microphone"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.recognition.results.clear();
+                        this.recognition.status.clear();
+                        cx.notify();
+                    })),
+                )
+            })
+            .when(!self.recognition.status.is_empty() && !busy, |hero| {
+                hero.child(
+                    div()
+                        .mt(px(14.))
+                        .text_size(px(13.))
+                        .text_color(secondary)
+                        .child(self.recognition.status.clone()),
+                )
+            });
+
+        let mut column = div()
+            .relative()
+            .w_full()
+            .max_w(px(760.))
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .gap(px(18.))
+            .child(hero);
+
+        if has_results {
+            column = column.child(
+                pane("recognize-results")
+                    .bg(glass::panel_fill(true))
+                    .p(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(
+                        self.recognition
+                            .results
+                            .iter()
+                            .enumerate()
+                            .map(|(i, row)| self.recognition_row("result", i, row, cx)),
+                    ),
+            );
+        }
+
+        if !self.recognition.history.is_empty() || self.recognition.history_error.is_some() {
+            column = column
+                .child(
+                    div()
+                        .px(px(6.))
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(icon("History").size(px(18.)))
+                                .child(self.t("music.recognize.history")),
+                        )
+                        .child(
+                            pill(
+                                "recognize-clear",
+                                self.t("music.recognize.clearHistory"),
+                                Some("TD-Delete"),
+                            )
+                            .h(px(28.))
+                            .px(px(14.))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(store) = &this.store
+                                    && store
+                                        .save("recognition-history.json", &Vec::<Match>::new())
+                                        .is_err()
+                                {
+                                    this.recognition.status = "无法清除识别历史".into();
+                                    cx.notify();
+                                    return;
+                                }
+                                this.recognition.history.clear();
+                                this.recognition.history_error = None;
+                                cx.notify();
+                            })),
+                        ),
+                )
+                .when_some(self.recognition.history_error.clone(), |column, error| {
+                    column.child(
+                        div()
+                            .px(px(8.))
+                            .text_size(px(12.))
+                            .text_color(secondary)
+                            .child(error),
+                    )
+                })
+                .when(!self.recognition.history.is_empty(), |column| {
+                    column.child(
+                        pane("recognize-history")
+                            .p(px(8.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .children(
+                                self.recognition
+                                    .history
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, row)| self.recognition_row("history", i, row, cx)),
+                            ),
+                    )
+                });
+        }
+
         div()
             .id("recognize-page")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.recognition.scroll)
             .px(px(28.))
-            .py(px(28.))
-            .flex()
-            .flex_col()
-            .gap(px(20.))
-            .text_color(color(mode, "--td-text-color-primary"))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .pt(px(24.))
-                    .pb(px(16.))
-                    .child(
-                        div()
-                            .relative()
-                            .size(px(280.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .mb(px(24.))
-                            .when(busy && self.recognition.microphone, |stage| {
-                                stage
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .inset_0()
-                                            .rounded_full()
-                                            .border(px(3.))
-                                            .border_color(
-                                                color(mode, "--td-brand-color").opacity(0.15),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .inset(px(16.))
-                                            .rounded_full()
-                                            .border(px(2.))
-                                            .border_color(
-                                                color(mode, "--td-brand-color").opacity(0.25),
-                                            ),
-                                    )
-                            })
-                            .child(
-                                gpui_kit::base::Button::new("recognize-center")
-                                    .accessibility_label(self.t(if busy {
-                                        "music.recognize.stopRecognize"
-                                    } else {
-                                        "music.recognize.startRecognize"
-                                    }))
-                                    .size(px(120.))
-                                    .rounded_full()
-                                    .bg(color(mode, "--td-brand-color"))
-                                    .text_color(white())
-                                    .shadow_md()
-                                    .disabled(busy && !self.recognition.microphone)
-                                    .child(if busy {
-                                        icon("TD-StopCircle").size(px(48.)).into_any_element()
-                                    } else {
-                                        icon("TD-Microphone").size(px(48.)).into_any_element()
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if busy {
-                                            this.cancel_recognition(cx);
-                                        } else {
-                                            this.begin_recognition(None, cx);
-                                        }
-                                    })),
-                            ),
-                    )
-                    .when(busy, |stage| {
-                        stage
-                            .child(
-                                div()
-                                    .text_size(px(20.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(self.t("music.recognize.recognizing")),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(8.))
-                                    .text_color(color(mode, "--td-text-color-secondary"))
-                                    .child(self.t("music.recognize.recognizingTip")),
-                            )
-                            .child(
-                                div()
-                                    .w(px(220.))
-                                    .h(px(6.))
-                                    .mt(px(12.))
-                                    .rounded_full()
-                                    .bg(color(mode, "--td-bg-color-secondarycontainer"))
-                                    .child(
-                                        div()
-                                            .w(px(220. * (seconds as f32 / 15.).clamp(0., 1.)))
-                                            .h_full()
-                                            .rounded_full()
-                                            .bg(color(mode, "--td-brand-color")),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .mt(px(8.))
-                                    .child(format!("{seconds}s / 15s")),
-                            )
-                    })
-                    .when(!busy && self.recognition.results.is_empty(), |stage| {
-                        stage
-                            .child(
-                                div()
-                                    .text_size(px(24.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(self.t("music.recognize.tapToStart")),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(8.))
-                                    .text_size(px(14.))
-                                    .text_color(color(mode, "--td-text-color-secondary"))
-                                    .child(self.t("music.recognize.recordTip")),
-                            )
-                            .child(
-                                Button::new("recognize-upload")
-                                    .ghost()
-                                    .mt(px(16.))
-                                    .label(self.t("music.recognize.orUpload"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.pick_recognition_file(window, cx)
-                                    })),
-                            )
-                    })
-                    .when(!self.recognition.status.is_empty() && !busy, |stage| {
-                        stage.child(
-                            div()
-                                .mt(px(12.))
-                                .text_size(px(13.))
-                                .child(self.recognition.status.clone()),
-                        )
-                    }),
-            )
-            .when(!self.recognition.results.is_empty(), |el| {
-                el.children(
-                    self.recognition
-                        .results
-                        .iter()
-                        .enumerate()
-                        .map(|(i, row)| self.recognition_row("result", i, row, cx)),
-                )
-                .child(
-                    Button::new("recognize-continue")
-                        .ghost()
-                        .label(self.t("music.recognize.continueRecognize"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.recognition.results.clear();
-                            this.recognition.status.clear();
-                            cx.notify();
-                        })),
-                )
-            })
-            .when(
-                !self.recognition.history.is_empty() || self.recognition.history_error.is_some(),
-                |el| {
-                    el.child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .child(self.t("music.recognize.history"))
-                            .child(
-                                Button::new("recognize-clear")
-                                    .label(self.t("music.recognize.clearHistory"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(store) = &this.store
-                                            && store
-                                                .save(
-                                                    "recognition-history.json",
-                                                    &Vec::<Match>::new(),
-                                                )
-                                                .is_err()
-                                        {
-                                            this.recognition.status = "无法清除识别历史".into();
-                                            cx.notify();
-                                            return;
-                                        }
-                                        this.recognition.history.clear();
-                                        this.recognition.history_error = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .children(
-                        self.recognition
-                            .history
-                            .iter()
-                            .enumerate()
-                            .map(|(i, row)| self.recognition_row("history", i, row, cx)),
-                    )
-                },
-            )
+            .pt(px(6.))
+            .pb(px(24.))
+            .text_color(primary)
+            .child(rise("recognize-rise", column, still))
     }
     fn recognition_row(
         &self,
@@ -478,12 +571,11 @@ impl Mio {
         row: &Match,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let mode = self.ui_colors();
+        let secondary = color(mode, "--td-text-color-secondary");
         let item = row.item.clone();
-        let start_time_ms = if group == "result" {
-            row.start_time_ms
-        } else {
-            0
-        };
+        let result = group == "result";
+        let start_time_ms = if result { row.start_time_ms } else { 0 };
         let query = format!("{} {}", item.name, item.singer);
         let timestamp = chrono::DateTime::from_timestamp_millis(row.timestamp)
             .map(|d| {
@@ -497,68 +589,217 @@ impl Mio {
         } else {
             ImageSource::from("images/default-cover.png")
         };
+        let segment = (result && start_time_ms > 0).then(|| {
+            let total = start_time_ms / 1000;
+            self.t("music.recognize.segment")
+                .replace("{time}", &format!("{}:{:02}", total / 60, total % 60))
+        });
         let history_item = item.clone();
         div()
             .id((group, index))
             .flex()
             .items_center()
-            .gap(px(12.))
-            .child(
-                img(cover)
-                    .size(px(44.))
-                    .rounded(px(6.))
-                    .object_fit(ObjectFit::Cover)
-                    .with_fallback(|| {
-                        img(ImageSource::from("images/default-cover.png"))
-                            .size(px(44.))
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()
-                    }),
-            )
-            .when(group == "history", |el| {
+            .gap(px(14.))
+            .px(px(10.))
+            .py(px(9.))
+            .rounded(px(16.))
+            .when(!result, |el| {
                 el.cursor_pointer()
+                    .hover(|style| style.bg(glass::glass_at(0.12)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.play_recognition(history_item.clone(), 0, cx)
                     }))
             })
-            .py(px(8.))
-            .border_b_1()
-            .border_color(color(self.ui_colors(), "--td-border-level-1-color"))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size(px(52.))
+                    .rounded(px(12.))
+                    .shadow(glass::tile_shadow(false))
+                    .child(
+                        img(cover)
+                            .size(px(52.))
+                            .rounded(px(12.))
+                            .object_fit(ObjectFit::Cover)
+                            .with_fallback(|| {
+                                img(ImageSource::from("images/default-cover.png"))
+                                    .size(px(52.))
+                                    .rounded(px(12.))
+                                    .object_fit(ObjectFit::Cover)
+                                    .into_any_element()
+                            }),
+                    ),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().child(item.name.clone()))
                     .child(
                         div()
-                            .text_size(px(12.))
                             .truncate()
-                            .child(format!("{} · {}", item.singer, item.album_name)),
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(item.name.clone()),
                     )
-                    .when(group == "history", |el| {
-                        el.child(div().text_size(px(11.)).child(timestamp))
-                    }),
+                    .child(
+                        div()
+                            .mt(px(1.))
+                            .text_size(px(12.))
+                            .text_color(secondary)
+                            .truncate()
+                            .child(if item.album_name.is_empty() {
+                                item.singer.clone()
+                            } else {
+                                format!("{} · {}", item.singer, item.album_name)
+                            }),
+                    )
+                    .children(segment.map(|segment| {
+                        div()
+                            .mt(px(3.))
+                            .text_size(px(11.))
+                            .text_color(secondary)
+                            .child(segment)
+                    })),
             )
-            .when(group == "result", |el| {
+            .when(!result, |el| {
                 el.child(
-                    Button::new((group, index * 2))
-                        .label(self.t("common.play"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.play_recognition(item.clone(), start_time_ms, cx)
-                        })),
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .text_color(secondary)
+                        .child(timestamp),
                 )
                 .child(
-                    Button::new((group, index * 2 + 1))
-                        .label(self.t("common.search"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.search
-                                .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
-                            this.song_view.search_online = true;
-                            this.song_view.search_playlists = false;
-                            this.search(cx);
-                        })),
+                    div()
+                        .flex_shrink_0()
+                        .text_color(secondary)
+                        .child(icon("TD-PlayCircle").size(px(22.))),
+                )
+            })
+            .when(result, |el| {
+                el.child(
+                    pill(
+                        SharedString::from(format!("{group}-play-{index}")),
+                        self.t("common.play"),
+                        Some("TD-PlayCircle"),
+                    )
+                    .primary()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.play_recognition(item.clone(), start_time_ms, cx)
+                    })),
+                )
+                .child(
+                    pill(
+                        SharedString::from(format!("{group}-search-{index}")),
+                        self.t("common.search"),
+                        None,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.search
+                            .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
+                        this.song_view.search_online = true;
+                        this.song_view.search_playlists = false;
+                        this.search(cx);
+                    })),
                 )
             })
             .into_any_element()
+    }
+}
+
+/// The orb's width, and the stage it breathes in.
+const ORB: f32 = 124.;
+const STAGE: f32 = 272.;
+
+fn pane(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .min_w_0()
+        .rounded(px(24.))
+        .border_1()
+        .border_color(glass::glass_at(0.20))
+        .bg(glass::panel_fill(false))
+        .shadow(glass::panel_shadow())
+}
+
+/// A capsule button of glass; `primary` makes it the pale disc with dark ink.
+fn pill(id: impl Into<ElementId>, label: String, glyph: Option<&'static str>) -> Pill {
+    Pill {
+        id: id.into(),
+        label,
+        glyph,
+        primary: false,
+        margin_top: px(0.),
+        height: px(32.),
+        padding: px(16.),
+    }
+}
+
+struct Pill {
+    id: ElementId,
+    label: String,
+    glyph: Option<&'static str>,
+    primary: bool,
+    margin_top: Pixels,
+    height: Pixels,
+    padding: Pixels,
+}
+
+impl Pill {
+    fn primary(mut self) -> Self {
+        self.primary = true;
+        self
+    }
+    fn mt(mut self, margin: Pixels) -> Self {
+        self.margin_top = margin;
+        self
+    }
+    fn h(mut self, height: Pixels) -> Self {
+        self.height = height;
+        self
+    }
+    fn px(mut self, padding: Pixels) -> Self {
+        self.padding = padding;
+        self
+    }
+    fn on_click(
+        self,
+        listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let primary = self.primary;
+        div()
+            .id(self.id)
+            .flex_shrink_0()
+            .mt(self.margin_top)
+            .h(self.height)
+            .px(self.padding)
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .rounded_full()
+            .cursor_pointer()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .border_1()
+            .when(primary, |pill| {
+                pill.bg(glass::disc().unwrap_or_else(|| white().opacity(0.92)))
+                    .border_color(white().opacity(0.6))
+                    .text_color(rgb(0x232a31))
+                    .hover(|style| style.bg(white().opacity(0.98)))
+            })
+            .when(!primary, |pill| {
+                pill.bg(glass::glass_at(0.14))
+                    .border_color(glass::glass_at(0.3))
+                    .text_color(white().opacity(0.9))
+                    .hover(|style| style.bg(glass::glass_at(0.26)).text_color(white()))
+            })
+            .active(|style| style.opacity(0.88))
+            .when_some(self.glyph, |pill, glyph| {
+                pill.child(icon(glyph).size(px(16.)))
+            })
+            .child(self.label)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(listener)
     }
 }
