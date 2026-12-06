@@ -19,8 +19,6 @@ pub(super) struct OnlineDiscovery {
     /// toggle button does not reopen it straight away.
     more_closed_at: Option<Instant>,
     hot_scroll: ScrollHandle,
-    group_scroll: ScrollHandle,
-    sheet_scroll: ScrollHandle,
     category: String,
     charts: bool,
     results: Option<Vec<PlaylistCard>>,
@@ -44,6 +42,35 @@ impl OnlineDiscovery {
         self.subsonic = subsonic;
     }
 }
+/// A plugin's declared icon as a picture, when it is a PNG data URI or a web address.
+pub(super) fn plugin_logo(icon: &str) -> Option<Img> {
+    use base64::Engine;
+    if let Some(encoded) = icon.strip_prefix("data:image/png;base64,") {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .ok()?;
+        // Bound plugin image dimensions before handing it to the renderer.
+        if bytes.len() < 24 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return None;
+        }
+        let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+        let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+        return ((1..=512).contains(&width) && (1..=512).contains(&height))
+            .then(|| img(Arc::new(Image::from_bytes(ImageFormat::Png, bytes))));
+    }
+    let web = icon.len() <= 2048
+        && reqwest::Url::parse(icon).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        });
+    web.then(|| img(icon.to_owned()))
+}
+
+/// Corner radius of a cover in the discovery grids.
+const COVER_RADIUS: f32 = 18.;
+
 impl Mio {
     pub(super) fn discovery_online_source(&self) -> Option<String> {
         let online = self.online.as_ref()?;
@@ -236,32 +263,12 @@ impl Mio {
         cx.notify();
     }
     pub(super) fn plugin_source_icon(id: &str, size: f32) -> AnyElement {
-        use base64::Engine;
         let provider = mio_music_sdk::provider(id);
         if let Some(icon) = provider.as_ref().and_then(|p| p.icon()) {
-            if let Some(encoded) = icon.strip_prefix("data:image/png;base64,") {
-                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) {
-                    // Bound plugin image dimensions before handing it to the renderer.
-                    if bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                        let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
-                        let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
-                        if (1..=512).contains(&width) && (1..=512).contains(&height) {
-                            return img(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
-                                .size(px(size))
-                                .into_any_element();
-                        }
-                    }
-                }
-            } else if icon.len() <= 2048
-                && reqwest::Url::parse(icon).is_ok_and(|url| {
-                    matches!(url.scheme(), "http" | "https")
-                        && url.host_str().is_some()
-                        && url.username().is_empty()
-                        && url.password().is_none()
-                })
-            {
-                return img(icon.to_owned()).size(px(size)).into_any_element();
-            } else if icon.len() <= 32 && !icon.chars().any(char::is_control) {
+            if let Some(logo) = plugin_logo(icon) {
+                return logo.size(px(size)).into_any_element();
+            }
+            if icon.len() <= 32 && !icon.chars().any(char::is_control) {
                 return div()
                     .text_size(px(size))
                     .child(icon.to_owned())
@@ -341,162 +348,48 @@ impl Mio {
     ) -> impl IntoElement {
         self.ensure_online_discovery(cx);
         let width = f32::from(window.viewport_size().width);
-        let narrow = width <= 768.;
         let mode = self.ui_colors();
         let state = &self.online_discovery;
-        let rem = if narrow {
-            16.
-        } else {
-            f32::from(window.rem_size())
-        };
-        let gutter = if narrow {
-            (width * 0.04).clamp(16., 24.)
-        } else {
-            2. * rem
-        };
+        let rem = f32::from(window.rem_size());
+        let gutter = 2. * rem;
         let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
-        let brand = color(mode, "--td-brand-color");
+        let tabs = self.page_tabs(
+            &self.pills.discovery,
+            [
+                ("music.find.tabPlaylist", "music.find.tabPlaylist"),
+                ("music.find.tabLeaderboard", "music.find.tabLeaderboard"),
+            ],
+            state.charts,
+            |this, leaderboard, _, cx| {
+                this.online_discovery.charts = leaderboard;
+                this.reset_online_discovery(cx);
+            },
+            cx,
+        );
         let mut body = div()
             .line_height(px(22.))
             .size_full()
             .flex()
             .flex_col()
-            .pt(px(if narrow {
-                (width * 0.035).clamp(14., 22.)
-            } else {
-                rem
-            }))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .mx(px(gutter))
-                    .mb(px(rem))
-                    // Wide windows drop the page title so the cards get the room.
-                    .when(!narrow, |header| header.hidden())
-                    .child(
-                        div()
-                            .mb(px(0.5 * rem))
-                            .text_size(px(if narrow {
-                                (width * 0.09).clamp(32., 41.6)
-                            } else {
-                                1.875 * rem
-                            }))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(px(if narrow {
-                                (width * 0.09).clamp(32., 41.6) * 1.1
-                            } else {
-                                (1.875 * rem * 1.5).floor()
-                            }))
-                            .when(!narrow, |title| {
-                                title
-                                    .border_l(px(8.))
-                                    .border_color(color(mode, "--td-brand-color-3"))
-                                    .pl(px(12.))
-                                    .rounded(px(8.))
-                            })
-                            .child(self.t("music.find.title")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(if narrow { rem } else { 0.85 * rem }))
-                            .text_color(secondary)
-                            .child(self.t("music.find.subtitle")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .mx(px(gutter))
-                    .mb(px(rem))
-                    .flex()
-                    .gap(px(2.))
-                    .p(px(if narrow { 4. } else { 3. }))
-                    .rounded(px(if narrow { 999. } else { 8. }))
-                    .bg(color(
-                        mode,
-                        if narrow {
-                            "--mobile-glass-bg-strong"
-                        } else {
-                            "--td-bg-color-secondarycontainer"
-                        },
-                    ))
-                    .when(narrow, |tabs| {
-                        tabs.border(px(0.5))
-                            .border_color(color(mode, "--mobile-glass-border"))
-                    })
-                    .children(
-                        [
-                            (false, "music.find.tabPlaylist"),
-                            (true, "music.find.tabLeaderboard"),
-                        ]
-                        .into_iter()
-                        .map(|(leaderboard, key)| {
-                            let active = state.charts == leaderboard;
-                            gpui_kit::base::Button::new(key)
-                                .accessibility_label(self.t(key))
-                                .flex_1()
-                                .min_w_0()
-                                .px(px(16.))
-                                .py(px(6.))
-                                .when(narrow, |tab| tab.min_h(px(36.)))
-                                .rounded(px(if narrow { 999. } else { 6. }))
-                                .text_size(px(if narrow { 15. } else { 14. }))
-                                .line_height(px(17.))
-                                .font_weight(if active {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::MEDIUM
-                                })
-                                .text_color(if active { brand } else { secondary })
-                                .bg(if active {
-                                    color(mode, "--td-bg-color-container")
-                                } else {
-                                    transparent_black()
-                                })
-                                .when(active, |tab| {
-                                    tab.shadow(vec![BoxShadow {
-                                        color: black().opacity(0.08),
-                                        offset: point(px(0.), px(1.)),
-                                        blur_radius: px(3.),
-                                        spread_radius: px(0.),
-                                        inset: false,
-                                    }])
-                                })
-                                .hover(move |s| s.text_color(if active { brand } else { primary }))
-                                .child(self.t(key))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.online_discovery.charts = leaderboard;
-                                    this.reset_online_discovery(cx);
-                                }))
-                        }),
-                    ),
-            );
+            .child(div().flex_shrink_0().mx(px(gutter)).mb(px(12.)).child(tabs));
         if !state.charts {
             let chip = |id: SharedString, name: String, active: bool| {
                 gpui_kit::base::Button::new(id)
                     .accessibility_label(name.clone())
                     .flex_shrink_0()
-                    .px(px(if narrow { 14. } else { 12. }))
-                    .py(px(if narrow { 0. } else { 4. }))
-                    .when(narrow, |c| {
-                        c.min_h(px(44.))
-                            .border_1()
-                            .border_color(color(mode, "--td-border-level-1-color"))
-                    })
-                    .rounded(px(if narrow { 999. } else { 6. }))
-                    .text_size(px(if narrow { 14. } else { 13. }))
-                    .text_color(if active { brand } else { secondary })
-                    .bg(if active {
-                        color(mode, "--td-brand-color-light")
-                    } else {
-                        if narrow {
-                            color(mode, "--td-bg-color-container")
-                        } else {
-                            transparent_black()
-                        }
-                    })
-                    .hover(move |s| s.bg(color(mode, "--td-bg-color-secondarycontainer")))
+                    .h(px(28.))
+                    .px(px(13.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(white().opacity(if active { 0.55 } else { 0.12 }))
+                    .text_size(px(13.))
+                    .text_color(if active { primary } else { secondary })
+                    .when(active, |chip| chip.font_weight(FontWeight::SEMIBOLD))
+                    .bg(white().opacity(if active { 0.22 } else { 0.06 }))
+                    .hover(move |s| s.bg(white().opacity(if active { 0.24 } else { 0.13 })))
                     .child(name)
             };
             let mut categories = div()
@@ -508,7 +401,6 @@ impl Mio {
                 .overflow_y_hidden()
                 .restrict_scroll_to_axis()
                 .track_scroll(&state.hot_scroll)
-                .when(narrow, |c| c.pt(px(4.)).pb(px(8.)).pr(px(32.)))
                 .gap(px(8.))
                 .child(
                     chip(
@@ -540,7 +432,7 @@ impl Mio {
                 format!("{} ▾", self.t("music.playlistCategory.moreCategory")),
                 false,
             )
-            .bg(color(mode, "--td-bg-color-secondarycontainer"))
+            .border_color(white().opacity(0.30))
             .on_click(cx.listener(|this, _, _, cx| {
                 let state = &mut this.online_discovery;
                 let just_closed = state
@@ -552,58 +444,21 @@ impl Mio {
                 }
                 cx.notify();
             }));
-            // Narrow keeps "more" inside the scrolling strip; wide pins it at the
-            // end of a single row.
-            let more = if narrow {
-                categories = categories.child(more);
-                None
-            } else {
-                Some(more)
-            };
+            // "More" is pinned at the end of the single row.
             let mut category_area = div()
                 .relative()
                 .mx(px(gutter))
-                .mb(px(if narrow { 12. } else { rem }))
-                .when(narrow, |c| c.pt(px(8.)).pb(px(6.)).overflow_hidden())
+                .mb(px(14.))
                 .flex_shrink_0()
-                .child(match more {
-                    None => categories.into_any_element(),
-                    Some(more) => div()
+                .child(
+                    div()
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .child(categories.flex_1())
-                        .child(more)
-                        .into_any_element(),
-                });
-            if narrow {
-                let tags = state.hot_scroll.clone();
-                let page = color(mode, "--td-bg-color-page");
-                category_area = category_area.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            if tags.max_offset().x + tags.offset().x > px(8.) {
-                                window.paint_quad(fill(
-                                    bounds,
-                                    linear_gradient(
-                                        90.,
-                                        linear_color_stop(page.opacity(0.), 0.),
-                                        linear_color_stop(page, 0.85),
-                                    )
-                                    .color_space(ColorSpace::Srgb),
-                                ));
-                            }
-                        },
-                    )
-                    .absolute()
-                    .right_0()
-                    .top(px(8.))
-                    .bottom(px(6.))
-                    .w(px(32.)),
+                        .child(more),
                 );
-            }
-            if state.more_categories && !narrow {
+            if state.more_categories {
                 let mut panel = div()
                     .id("discover-more-panel")
                     .absolute()
@@ -611,11 +466,11 @@ impl Mio {
                     .left_0()
                     .right_0()
                     .p(px(16.))
-                    .rounded(px(12.))
-                    .bg(color(mode, "--td-bg-color-container"))
+                    .rounded(px(20.))
+                    .bg(crate::skin::glass::overlay(mode.mode))
                     .border_1()
-                    .border_color(color(mode, "--td-border-level-1-color"))
-                    .shadow_md()
+                    .border_color(crate::skin::glass::overlay_border())
+                    .shadow(crate::skin::glass::overlay_shadow())
                     .occlude()
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                         this.online_discovery.more_categories = false;
@@ -701,7 +556,7 @@ impl Mio {
                     }
                 });
             }))
-            .px(px(if narrow && state.charts { 12. } else { gutter }))
+            .px(px(gutter))
             .pb(px(rem));
         let category_name = state
             .hot
@@ -712,8 +567,8 @@ impl Mio {
             .unwrap_or_else(|| self.t("music.playlistCategory.hot"));
         content = content.child(
             div()
-                .mb(px(if narrow && !state.charts { 12. } else { rem }))
-                .text_size(px(if narrow { 17. } else { 20. }))
+                .mb(px(12.))
+                .text_size(px(17.))
                 .font_weight(FontWeight::BOLD)
                 .child(if state.charts {
                     self.t("music.leaderboard.title")
@@ -722,41 +577,31 @@ impl Mio {
                         .replace("{name}", &category_name)
                 }),
         );
-        let available = (width
-            - if narrow {
-                0.
-            } else {
-                f32::from(window.rem_size()) * 15.
-            }
-            - 2. * if narrow && state.charts { 12. } else { gutter })
-        .max(1.);
-        let card_gap = if narrow {
-            if state.charts { 10. } else { 12. }
-        } else if state.charts {
-            24.
-        } else {
-            12.
-        };
-        let cols = if narrow {
-            if state.charts { 2 } else { 1 }
-        } else {
-            ((available + card_gap) / (if state.charts { 160. } else { 136. } + card_gap))
-                .floor()
-                .max(1.) as u16
-        };
+        // The page is the window less the rail.
+        let available = (width - crate::skin::glass::SIDEBAR_WIDTH - 2. * gutter).max(1.);
+        let card_gap = if state.charts { 20. } else { 18. };
+        let cols = ((available + card_gap) / (if state.charts { 168. } else { 148. } + card_gap))
+            .floor()
+            .max(1.) as u16;
         let card_width = (available - card_gap * (cols - 1) as f32) / cols as f32;
         if let Some(cards) = &state.results {
-            content = content.child(div().grid().grid_cols(cols).gap(px(card_gap)).children(
-                cards.iter().map(|card| {
-                    if state.charts {
-                        self.discovery_chart_card(card, card_width, mode, cx)
-                            .into_any_element()
-                    } else {
-                        self.discovery_playlist_card(card, card_width, rem, narrow, mode, cx)
-                            .into_any_element()
-                    }
-                }),
-            ));
+            // Room for a hovered card to lift into.
+            content = content.child(
+                div()
+                    .pt(px(3.))
+                    .grid()
+                    .grid_cols(cols)
+                    .gap(px(card_gap))
+                    .children(cards.iter().map(|card| {
+                        if state.charts {
+                            self.discovery_chart_card(card, card_width, mode, cx)
+                                .into_any_element()
+                        } else {
+                            self.discovery_playlist_card(card, card_width, mode, cx)
+                                .into_any_element()
+                        }
+                    })),
+            );
             if cards.is_empty() {
                 content = content.child(div().p(px(32.)).child(self.t("common.noData")));
             }
@@ -774,50 +619,21 @@ impl Mio {
                     .gap(px(card_gap))
                     .children(
                         (0..cols as usize * if loading_more { 1 } else { 3 }).map(|_| {
-                            let cover_size = if narrow && !state.charts {
-                                84.
-                            } else {
-                                card_width
-                            };
                             div()
                                 .w(px(card_width))
                                 .flex()
-                                .when(!narrow || state.charts, |card| card.flex_col())
-                                .when(narrow && !state.charts, |card| {
-                                    card.p(px(10.)).gap(px(12.)).items_center()
-                                })
-                                .rounded(px(if state.charts { 12. } else { rem }))
-                                .overflow_hidden()
-                                .bg(color(mode, "--td-bg-color-container"))
+                                .flex_col()
+                                .gap(px(8.))
                                 .child(
                                     Skeleton::new()
-                                        .w(px(cover_size))
-                                        .h(px(cover_size))
+                                        .w(px(card_width))
+                                        .h(px(card_width))
                                         .flex_shrink_0()
-                                        .rounded(px(12.)),
+                                        .rounded(px(COVER_RADIUS)),
                                 )
                                 .when(!state.charts, |card| {
-                                    card.child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(10.))
-                                            .when(!narrow, |info| info.w_full().p(px(rem)))
-                                            .child(Skeleton::new().h(px(18.)))
-                                            .child(
-                                                Skeleton::new()
-                                                    .secondary()
-                                                    .w(relative(0.75))
-                                                    .h(px(14.)),
-                                            )
-                                            .child(
-                                                Skeleton::new()
-                                                    .secondary()
-                                                    .w(relative(0.45))
-                                                    .h(px(12.)),
-                                            ),
+                                    card.child(Skeleton::new().h(px(14.))).child(
+                                        Skeleton::new().secondary().w(relative(0.6)).h(px(14.)),
                                     )
                                 })
                         }),
@@ -838,191 +654,10 @@ impl Mio {
         }
         body.child(content)
     }
-    pub(super) fn discovery_category_sheet(
-        &self,
-        viewport: Size<Pixels>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let width = f32::from(viewport.width).min(430.);
-        let max_height = (f32::from(viewport.height) * 0.78).min(640.);
-        let gutter = (f32::from(viewport.width) * 0.04).clamp(16., 24.);
-        let mode = self.ui_colors();
-        let state = &self.online_discovery;
-        let primary = color(mode, "--td-text-color-primary");
-        let secondary = color(mode, "--td-text-color-secondary");
-        let brand = color(mode, "--td-brand-color");
-        let chip = |id: SharedString, name: String, active: bool, group: bool| {
-            gpui_kit::base::Button::new(id)
-                .accessibility_label(name.clone())
-                .flex_shrink_0()
-                .min_h(px(if group { 38. } else { 44. }))
-                .px(px(if group { 14. } else { 6. }))
-                .rounded(px(if group { 999. } else { 12. }))
-                .border_1()
-                .border_color(if active {
-                    brand
-                } else {
-                    color(mode, "--td-border-level-1-color")
-                })
-                .text_size(px(14.))
-                .text_color(if active {
-                    brand
-                } else if group {
-                    secondary
-                } else {
-                    primary
-                })
-                .bg(color(
-                    mode,
-                    if active {
-                        "--td-brand-color-light"
-                    } else if group {
-                        "--td-bg-color-container"
-                    } else {
-                        "--td-bg-color-secondarycontainer"
-                    },
-                ))
-                .child(name)
-        };
-        let mut body = div()
-            .id("discover-sheet-body")
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&state.sheet_scroll)
-            .px(px(gutter))
-            .pt(px(14.))
-            .pb(px(16.))
-            .child(
-                div()
-                    .id("discover-sheet-groups")
-                    .w_full()
-                    .flex()
-                    .gap(px(8.))
-                    .pb(px(2.))
-                    .overflow_x_scroll()
-                    .overflow_y_hidden()
-                    .restrict_scroll_to_axis()
-                    .track_scroll(&state.group_scroll)
-                    .children(state.categories.iter().enumerate().map(|(i, group)| {
-                        chip(
-                            format!("discover-sheet-group-{i}").into(),
-                            group.name.clone(),
-                            state.category_group == i,
-                            true,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.online_discovery.category_group = i;
-                            cx.notify();
-                        }))
-                    })),
-            );
-        if let Some(group) = state.categories.get(state.category_group) {
-            body = body.child(div().grid().grid_cols(3).gap(px(8.)).mt(px(14.)).children(
-                group.list.iter().enumerate().map(|(i, category)| {
-                    let id = category.id.clone();
-                    chip(
-                        format!("discover-sheet-tag-{i}").into(),
-                        category.name.clone(),
-                        state.category == id,
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.online_discovery.category = id.clone();
-                        this.online_discovery.more_categories = false;
-                        this.reset_online_discovery(cx);
-                    }))
-                }),
-            ));
-        }
-        let panel = div()
-            .id("discover-category-sheet")
-            .w(px(width))
-            .max_h(px(max_height))
-            .flex()
-            .flex_col()
-            .rounded_t(px(20.))
-            .overflow_hidden()
-            .bg(color(mode, "--td-bg-color-container"))
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_center()
-                    .pt(px(10.))
-                    .child(
-                        div()
-                            .w(px(36.))
-                            .h(px(4.))
-                            .rounded_full()
-                            .bg(color(mode, "--td-border-level-2-color")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .px(px(gutter))
-                    .pt(px(14.))
-                    .pb(px(12.))
-                    .border_b_1()
-                    .border_color(color(mode, "--td-border-level-1-color"))
-                    .child(
-                        div()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(primary)
-                            .child(self.t("music.playlistCategory.discoverMore")),
-                    )
-                    .child(
-                        gpui_kit::base::Button::new("discover-sheet-close")
-                            .accessibility_label(
-                                self.t("music.playlistCategory.closeCategoryPanel"),
-                            )
-                            .size(px(44.))
-                            .rounded(px(12.))
-                            .child(icon("TD-Close").size(px(18.)).text_color(secondary))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.online_discovery.more_categories = false;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(body);
-        deferred(
-            div()
-                .id("discover-sheet-mask")
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_end()
-                .justify_center()
-                .bg(black().opacity(0.42))
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.online_discovery.more_categories = false;
-                        cx.notify();
-                    }),
-                )
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                .child(panel),
-        )
-        .with_priority(110)
-        .into_any_element()
-    }
     fn discovery_playlist_card(
         &self,
         card: &PlaylistCard,
         width: f32,
-        rem: f32,
-        narrow: bool,
         mode: crate::skin::Colors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -1032,56 +667,24 @@ impl Mio {
             .clone()
             .map(ImageSource::from)
             .unwrap_or_else(|| ImageSource::from("images/default-cover.png"));
-        let primary = color(mode, "--td-text-color-primary");
-        let placeholder = color(mode, "--td-text-color-placeholder");
-        let mut info = div()
-            .when(!narrow, |i| i.w_full())
-            .when(narrow, |i| i.flex_1().flex().flex_col().justify_center())
-            .min_w_0()
-            .text_left()
-            .px(px(if narrow { 0. } else { 10. }))
-            .py(px(if narrow { 2. } else { 8. }))
-            .child(
-                div()
-                    .text_size(px(if narrow { 15. } else { 13. }))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(px(if narrow { 21. } else { 16.9 }))
-                    .min_h(px(if narrow { 0. } else { 33.8 }))
-                    .w_full()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .line_clamp(2)
-                    .mb(px(6.))
-                    .text_color(primary)
-                    .child(card.title.clone()),
-            );
-        // Wide cards stay compact: the description lives on the detail page.
-        if narrow {
-            info = info.child(
-                div()
-                    .text_size(px(13.))
-                    .line_height(px(18.2))
-                    .w_full()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .line_clamp(1)
-                    .mb(px(8.))
-                    .text_color(color(mode, "--td-text-color-secondary"))
-                    .child(card.description.clone()),
-            );
-        }
-        let songs = card.song_count.filter(|n| *n > 0);
-        let plays = self.online_discovery.play_counts.get(&card.id).copied();
-        if songs.is_some() || plays.is_some() {
-            let mut meta = div()
+        let badge = || {
+            div()
                 .flex()
                 .items_center()
-                .when(narrow, |m| m.justify_start())
-                .when(!narrow, |m| m.justify_between())
-                .gap(px(if narrow { 8. } else { 4. }))
-                .text_size(px(if narrow { 12. } else { 11. }))
-                .text_color(placeholder);
-            if let Some(count) = plays {
+                .gap(px(3.))
+                .px(px(8.))
+                .rounded_full()
+                .bg(black().opacity(0.60))
+                .text_size(px(11.))
+                .line_height(px(19.))
+                .text_color(white())
+        };
+        let plays = self
+            .online_discovery
+            .play_counts
+            .get(&card.id)
+            .copied()
+            .map(|count| {
                 let label = if count >= 10000 {
                     format!(
                         "{:.1}{}",
@@ -1091,26 +694,59 @@ impl Mio {
                 } else {
                     count.to_string()
                 };
-                meta = meta.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(3.))
-                        .child(icon("Play").size(px(if narrow { 14. } else { 11. })))
-                        .child(label),
-                );
+                badge()
+                    .child(icon("Play").size(px(11.)).text_color(white()))
+                    .child(label)
+            });
+        let songs = card.song_count.filter(|n| *n > 0).map(|count| {
+            badge().child(if self.english {
+                format!("{count} songs")
             } else {
-                meta = meta.child(div());
-            }
-            if let Some(count) = songs {
-                meta = meta.child(div().child(if self.english {
-                    format!("{count} songs")
-                } else {
-                    format!("{count} 首")
-                }));
-            }
-            info = info.child(meta);
-        }
+                format!("{count} 首")
+            })
+        });
+        let art = div()
+            .relative()
+            .size(px(width))
+            .flex_shrink_0()
+            .rounded(px(COVER_RADIUS))
+            .shadow(crate::skin::glass::panel_shadow())
+            .child(
+                img(cover)
+                    .size(px(width))
+                    .rounded(px(COVER_RADIUS))
+                    .object_fit(ObjectFit::Cover)
+                    .with_fallback(|| {
+                        img("images/default-cover.png")
+                            .size_full()
+                            .rounded(px(COVER_RADIUS))
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
+                    }),
+            )
+            // The hairline that keeps dark and light covers apart from the page.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(COVER_RADIUS))
+                    .border_1()
+                    .border_color(white().opacity(0.28)),
+            )
+            .when(plays.is_some() || songs.is_some(), |art| {
+                art.child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .right(px(8.))
+                        .bottom(px(8.))
+                        .flex()
+                        .justify_between()
+                        .gap(px(4.))
+                        .child(div().children(plays))
+                        .children(songs),
+                )
+            });
         gpui_kit::base::Button::new(SharedString::from(format!(
             "discovery-playlist-{}-{}",
             card.source, card.id
@@ -1118,45 +754,27 @@ impl Mio {
         .accessibility_label(card.title.clone())
         .relative()
         .flex()
-        .when(!narrow, |c| {
-            // A faint tint and hairline border lift the card off the page.
-            c.flex_col()
-                .items_start()
-                .border_1()
-                .border_color(primary.opacity(0.1))
-        })
-        .when(narrow, |c| {
-            c.items_stretch()
-                .min_h(px(104.))
-                .p(px(10.))
-                .gap(px(12.))
-                .border_1()
-                .border_color(color(mode, "--td-border-level-1-color"))
-        })
+        .flex_col()
+        .items_start()
+        .gap(px(8.))
         .w(px(width))
-        .rounded(px(if narrow { rem } else { 10. }))
-        .overflow_hidden()
-        .bg(if narrow {
-            color(mode, "--td-bg-color-container")
-        } else {
-            primary.opacity(0.07)
-        })
-        .when(!narrow, |c| c.hover(|s| s.top(px(-2.))))
+        .hover(|s| s.top(px(-3.)))
+        .child(art)
         .child(
-            img(cover)
-                .w(px(if narrow { 84. } else { width }))
-                .h(px(if narrow { 84. } else { width }))
-                .when(narrow, |i| i.rounded(px(12.)))
-                .flex_shrink_0()
-                .object_fit(ObjectFit::Cover)
-                .with_fallback(|| {
-                    img("images/default-cover.png")
-                        .size_full()
-                        .object_fit(ObjectFit::Cover)
-                        .into_any_element()
-                }),
+            div()
+                .w_full()
+                .px(px(2.))
+                .text_left()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .line_height(px(18.))
+                .min_h(px(36.))
+                .overflow_hidden()
+                .text_ellipsis()
+                .line_clamp(2)
+                .text_color(color(mode, "--td-text-color-primary"))
+                .child(card.title.clone()),
         )
-        .child(info)
         .on_click(cx.listener(move |this, _, window, cx| {
             this.open_online_playlist(selected.clone(), window, cx)
         }))
@@ -1181,7 +799,7 @@ impl Mio {
         .accessibility_label(card.title.clone())
         .relative()
         .size(px(width))
-        .rounded(px(12.))
+        .rounded(px(COVER_RADIUS))
         .overflow_hidden()
         .shadow_md()
         .bg(color(mode, "--td-bg-color-secondarycontainer"))
@@ -1189,12 +807,12 @@ impl Mio {
         .child(
             img(cover)
                 .size_full()
-                .rounded(px(12.))
+                .rounded(px(COVER_RADIUS))
                 .object_fit(ObjectFit::Cover)
                 .with_fallback(|| {
                     img("images/default-cover.png")
                         .size_full()
-                        .rounded(px(12.))
+                        .rounded(px(COVER_RADIUS))
                         .object_fit(ObjectFit::Cover)
                         .into_any_element()
                 }),
@@ -1205,7 +823,7 @@ impl Mio {
                 .bottom_0()
                 .left_0()
                 .right_0()
-                .rounded_b(px(12.))
+                .rounded_b(px(COVER_RADIUS))
                 .pt(px(40.))
                 .px(px(12.))
                 .pb(px(12.))

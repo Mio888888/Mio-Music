@@ -23,7 +23,8 @@ mod updater;
 
 use mio_core::{
     audio_cache, background_config, download, effects, equalizer, i18n, image_cache, library,
-    list_plugins, local_music, lyrics, online, playback, quality, song, storage, tags,
+    list_plugin_sources, list_plugins, local_music, lyrics, online, playback, quality, song,
+    storage, tags,
 };
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
@@ -57,7 +58,7 @@ fn main() {
         cx.text_system()
             .add_fonts(assets::fonts())
             .expect("Unable to load original fonts");
-        Theme::change(ThemeMode::Light, None, cx);
+        Theme::change(ThemeMode::Dark, None, cx);
         Theme::update(cx, |theme| {
             theme.font_family = if cfg!(target_os = "macos") {
                 "PingFang SC"
@@ -99,6 +100,8 @@ fn main() {
                 None
             },
             app_owns_titlebar_drag: true,
+            // The desktop layout is the only one; smaller than this it no longer fits.
+            window_min_size: Some(size(px(960.), px(640.))),
             window_background: WindowBackgroundAppearance::Transparent,
             app_id: Some("com.vant.Mio.Music.GPUI".into()),
             ..Default::default()

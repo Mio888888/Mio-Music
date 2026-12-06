@@ -4,8 +4,9 @@ use crate::{
     navigation::{Navigation, Page},
     playback::{EventKind, Player, Status},
     skin::{
-        color, colored_playback_slider, control, glass_dialog_bg, glass_dialog_border, glyph,
-        guide_glow, icon, mixed_color, playback_slider, workspace_background,
+        color, colored_playback_slider, control, edge_line, edge_playback_slider,
+        glass::SIDEBAR_WIDTH, glass_dialog_bg, glass_dialog_border, glyph, icon, mixed_color,
+        playback_slider,
     },
     storage::{PlaybackSession, Preferences, SessionIdentity, Storage},
 };
@@ -39,23 +40,26 @@ pub(super) fn update_main<R>(
     cx.update(|window, app| this.update(app, |main, cx| update(main, window, cx)))?
 }
 
+mod about_page;
 mod album_backdrop;
 mod album_covers;
+mod atmosphere;
 #[cfg(target_os = "macos")]
 mod background;
 mod background_settings;
 mod backup_dialog;
 mod close_behavior;
-mod compact_navigation;
 mod context_actions;
 mod cover_palette;
 mod desktop_lyric;
+mod discover_setup;
 mod dlna_settings;
 mod download_quality;
 mod downloads_page;
 mod effects_settings;
 mod favorites;
 mod full_player;
+mod glass_pill;
 mod hotkeys;
 mod local_music;
 mod local_playlists;
@@ -64,6 +68,7 @@ mod music_source_settings;
 mod network_import;
 mod online_discovery;
 mod online_playlist;
+mod output_settings;
 mod playback_settings;
 mod player_comments;
 mod player_idle;
@@ -80,8 +85,10 @@ mod playlist_import;
 mod playlist_search;
 mod plugin_manager;
 mod plugin_playlists;
+mod plugin_sources;
 mod profile_page;
 mod queue_drawer;
+mod rail;
 mod recent_page;
 mod recognize_page;
 mod replace_confirm;
@@ -91,6 +98,7 @@ mod settings_sections;
 mod singer_page;
 mod song_sort;
 mod song_view;
+mod sources_page;
 mod storage_settings;
 mod tag_settings;
 mod tray_panel;
@@ -106,6 +114,11 @@ enum Remote<T> {
 
 pub struct Mio {
     navigation: Navigation,
+    /// The living background behind the window.
+    atmosphere: Entity<atmosphere::Atmosphere>,
+    /// The motion of the sidebar's liquid edge.
+    rail: std::cell::Cell<rail::RailSpring>,
+    pills: glass_pill::PillTracks,
     search: Entity<InputState>,
     mode: Mode,
     english: bool,
@@ -120,6 +133,7 @@ pub struct Mio {
     backup_dialog: Option<Entity<backup_dialog::BackupDialog>>,
     online_busy: bool,
     plugin_url: Entity<InputState>,
+    plugin_sources: plugin_sources::PluginSourcesUi,
     online_error: Option<String>,
     online_total: usize,
     online_search_busy: bool,
@@ -178,7 +192,6 @@ pub struct Mio {
     #[cfg(target_os = "macos")]
     background: background::Background,
     full_player_open: bool,
-    mobile_lyrics: bool,
     player_focus: FocusHandle,
     player_idle: player_idle::PlayerIdle,
     auto_hide_bottom: bool,
@@ -252,7 +265,7 @@ pub struct Mio {
     directories: crate::directories::Directories,
     dir_edit: crate::directories::Directories,
     storage_info: storage_settings::StorageInfo,
-    audio_output: playback_settings::AudioOutput,
+    audio_output: output_settings::AudioOutput,
     dlna_ui: dlna_settings::DlnaUi,
     music_source_ui: music_source_settings::MusicSourceUi,
     update_ui: update_settings::UpdateUi,
@@ -297,24 +310,34 @@ impl Mio {
         if let Ok(page) = std::env::var("MIO_GPUI_CAPTURE_PAGE") {
             match page.as_str() {
                 "settings" => {
-                    use settings_page::Category;
-                    let category = match std::env::var("MIO_GPUI_CAPTURE_CATEGORY")
+                    let section = match std::env::var("MIO_GPUI_CAPTURE_CATEGORY")
                         .unwrap_or_default()
                         .as_str()
                     {
-                        "playlist" => Category::Playlist,
-                        "effects" => Category::Effects,
-                        "hotkeys" => Category::Hotkeys,
-                        "plugins" => Category::Plugins,
-                        "music" => Category::Music,
-                        "storage" => Category::Storage,
-                        "about" => Category::About,
-                        _ => Category::Appearance,
+                        "playlist" => 1,
+                        "storage" => 2,
+                        "hotkeys" => 3,
+                        _ => 0,
                     };
-                    this.settings_ui.category = category;
                     this.go(Page::Appearance, cx);
+                    this.settings_ui.section = section;
                 }
                 "downloads" => this.go(Page::Downloads, cx),
+                "effects" => this.go(Page::Effects, cx),
+                "sources" => {
+                    this.go(Page::Sources, cx);
+                    this.show_sources_tab(true, cx);
+                }
+                "plugins" => this.open_plugins(cx),
+                "plugin-sources" => {
+                    this.open_plugins(cx);
+                    this.show_plugin_sources(true, cx);
+                }
+                "output" => {
+                    this.effects_ui.output_tab = true;
+                    this.go(Page::Effects, cx);
+                }
+                "about" => this.go(Page::About, cx),
                 "playlists" => {
                     this.go(Page::Playlists, cx);
                     if let (Some(store), Ok(id)) = (
@@ -350,7 +373,6 @@ impl Mio {
                         }
                     }
                     this.full_player_open = true;
-                    this.mobile_lyrics = true;
                     this.show_left_panel = false;
                     this.background_config.enabled = false;
                     this.immersive_lyric_color = false;
@@ -419,7 +441,7 @@ impl Mio {
             window,
             cx,
         );
-        let (audio_output, audio_subscriptions) = playback_settings::AudioOutput::new(
+        let (audio_output, audio_subscriptions) = output_settings::AudioOutput::new(
             preferences.app.audio_primary.clone(),
             preferences.app.audio_secondary.clone(),
             window,
@@ -447,6 +469,8 @@ impl Mio {
                 this.search(cx);
             }
         });
+        let (plugin_sources, plugin_sources_subscription) =
+            plugin_sources::PluginSourcesUi::new(window, cx);
         let plugin_url = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("https://…")
@@ -538,6 +562,19 @@ impl Mio {
         let mut this = Self {
             navigation: Navigation::new(),
             search,
+            atmosphere: cx.new(|cx| {
+                atmosphere::Atmosphere::new(
+                    if preferences.dark {
+                        Mode::Dark
+                    } else {
+                        Mode::Light
+                    },
+                    window,
+                    cx,
+                )
+            }),
+            rail: Default::default(),
+            pills: Default::default(),
             mode: if preferences.dark {
                 Mode::Dark
             } else {
@@ -554,7 +591,7 @@ impl Mio {
                 .chain(audio_subscriptions)
                 .chain(music_source_subscriptions)
                 .chain(song_view_subscriptions)
-                .chain([local_music_subscription])
+                .chain([local_music_subscription, plugin_sources_subscription])
                 .chain([
                     subscription,
                     seek_subscription,
@@ -570,6 +607,7 @@ impl Mio {
             backup_dialog: None,
             online_busy: false,
             plugin_url,
+            plugin_sources,
             online_error: None,
             online_total: 0,
             online_search_busy: false,
@@ -629,7 +667,6 @@ impl Mio {
             #[cfg(target_os = "macos")]
             background: background::Background::default(),
             full_player_open: false,
-            mobile_lyrics: false,
             player_focus: cx.focus_handle(),
             player_idle: Default::default(),
             auto_hide_bottom: preferences.auto_hide_bottom,
@@ -691,15 +728,8 @@ impl Mio {
             desktop_lyric_option: Default::default(),
             desktop_lyric_position: None,
         };
-        Theme::change(
-            if this.mode == Mode::Dark {
-                ThemeMode::Dark
-            } else {
-                ThemeMode::Light
-            },
-            Some(window),
-            cx,
-        );
+        // Both appearances carry white text, so the kit stays on its dark defaults.
+        Theme::change(ThemeMode::Dark, Some(window), cx);
         this.apply_theme(cx);
         this.load_favorites(window, cx);
         // The desktop lyric window opens again when it was open at the last exit; once this
@@ -1006,21 +1036,30 @@ impl Mio {
         if page == Page::Recognize && !crate::recognition::available() {
             return;
         }
-        // The source and plugin settings are categories of the settings page.
-        let page = match page {
-            Page::MusicSettings => {
-                self.settings_ui.category = settings_page::Category::Music;
-                self.settings_ui.compact_detail = true;
-                Page::Appearance
-            }
-            Page::PluginSettings => {
-                self.settings_ui.category = settings_page::Category::Plugins;
-                self.settings_ui.compact_detail = true;
-                Page::Appearance
-            }
-            other => other,
-        };
         if page != self.navigation.current() {
+            if self.navigation.current() == Page::Appearance {
+                self.set_font_menu_open(false, cx);
+            }
+            if page == Page::Appearance {
+                // A fresh visit starts at the top, with the folder sizes measured again.
+                self.storage_info.dirty = true;
+                self.settings_ui
+                    .page_scroll
+                    .set_offset(point(px(0.), px(0.)));
+            }
+            if page == Page::Sources {
+                for category in [
+                    settings_page::Category::Music,
+                    settings_page::Category::Plugins,
+                ] {
+                    self.settings_ui.scrolls[category.index()].set_offset(point(px(0.), px(0.)));
+                }
+            }
+            if page == Page::Effects {
+                // A fresh visit starts at the top.
+                self.settings_ui.scrolls[settings_page::Category::Effects.index()]
+                    .set_offset(point(px(0.), px(0.)));
+            }
             self.context_actions = None;
             self.online_discovery.more_categories = false;
             self.song_view.reset_list();
@@ -1099,148 +1138,62 @@ impl Mio {
             self.load_songs(None, cx);
         }
     }
-    fn sidebar(&self, height: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.ui_colors();
-        div()
-            .id("sidebar")
-            .test_support()
-            .w(rems(15.))
-            .h_full()
-            .flex_shrink_0()
-            .p(rems(1.))
-            .bg(workspace_background(
-                mode,
-                height,
-                height - mio_tokens::player_height(height),
-                -1.4,
-                0.3,
-            ))
-            .border_r_1()
-            .border_color(color(mode, "--td-border-level-1-color"))
-            .child(
-                div()
-                    .id("brand")
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .gap(rems(0.5))
-                    .mb(rems(1.5))
-                    .on_mouse_down(MouseButton::Left, |event, window, _| {
-                        if !window.default_prevented() {
-                            crate::platform::titlebar_mouse_down(window, event.click_count);
-                        }
-                    })
-                    .child(img("images/icon.png").size(rems(2.)).rounded(rems(0.625)))
-                    .child(
-                        div()
-                            .text_size(rems(1.125))
-                            // `.app-title` is 500 with a 800 span inside; the page font stops at
-                            // Semibold, which is what 800 resolves to.
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .child("Mio Music"),
-                    ),
-            )
-            .child(
-                div().flex().flex_col().gap(rems(0.25)).children(
-                    [
-                        (Page::Discover, "faxian", "common.homeNav.discover"),
-                        (Page::Playlists, "yanchu", "common.homeNav.playlists"),
-                        (Page::Local, "shouye", "common.homeNav.local"),
-                        (Page::Downloads, "xiazai", "common.homeNav.download"),
-                    ]
-                    .into_iter()
-                    .map(|(page, name, key)| {
-                        let active = self.navigation.current() == page;
-                        gpui_kit::base::Button::new(SharedString::from(key))
-                            .accessibility_label(self.t(key))
-                            .justify_start()
-                            .flex()
-                            .items_center()
-                            .gap(rems(0.75))
-                            .w_full()
-                            .h(rems(2.4))
-                            .px(rems(1.))
-                            .rounded(px(8.))
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::NORMAL)
-                            .bg(if active {
-                                color(mode, "--td-brand-color-4")
-                            } else {
-                                transparent_black()
-                            })
-                            .text_color(color(
-                                mode,
-                                if active {
-                                    "--td-text-color-anti"
-                                } else {
-                                    "--td-text-color-secondary"
-                                },
-                            ))
-                            .hover(move |style| {
-                                style.bg(color(
-                                    mode,
-                                    if active {
-                                        "--td-brand-color-5"
-                                    } else {
-                                        "--td-bg-color-component-hover"
-                                    },
-                                ))
-                            })
-                            .child(glyph(name))
-                            .child(self.t(key))
-                            .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
-                    }),
-                ),
-            )
-    }
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mode = self.ui_colors();
+        let rail_page = matches!(
+            self.navigation.current(),
+            Page::Discover
+                | Page::Playlists
+                | Page::Local
+                | Page::Downloads
+                | Page::Effects
+                | Page::Sources
+                | Page::About
+                | Page::Appearance
+        );
+        // Search leads from the left; the tools take what is left, against the right edge.
+        let search_width = (width - 540.).clamp(220., 430.);
+        let glass = |button: gpui_kit::component::button::Button| {
+            button.border_1().border_color(white().opacity(0.24))
+        };
         div()
             .id("header")
             .test_support()
-            .h(px(88.2))
+            .h(px(70.))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .p(rems(1.5))
+            .px(rems(1.25))
             .gap(rems(0.5))
             .on_mouse_down(MouseButton::Left, |event, window, _| {
                 if !window.default_prevented() {
                     crate::platform::titlebar_mouse_down(window, event.click_count);
                 }
             })
-            .child(
-                control("back", "NavigateBefore", self.t("common.back"), mode, cx)
+            // The rail's own destinations need no way back; pages opened from them do. There
+            // is no forward button.
+            .when(!rail_page, |header| {
+                header.child(
+                    glass(control(
+                        "back",
+                        "NavigateBefore",
+                        self.t("common.back"),
+                        mode,
+                        cx,
+                    ))
                     .icon(glyph("xiangzuo").size(rems(1.)))
                     .disabled(!self.navigation.can_back())
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.navigate_history(false, window, cx);
                     })),
-            )
-            .child(
-                control(
-                    "forward",
-                    "NavigateNext",
-                    if self.english {
-                        "Forward".into()
-                    } else {
-                        "前进".into()
-                    },
-                    mode,
-                    cx,
                 )
-                .icon(glyph("xiangyou").size(rems(1.)))
-                .disabled(!self.navigation.can_forward())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.navigate_history(true, window, cx);
-                })),
-            )
+            })
             .child(
                 div()
                     .id("search")
                     .test_support()
-                    .h(px(32.))
-                    .w(px(220.))
+                    .h(px(35.))
+                    .w(px(search_width))
                     .flex_shrink_0()
                     .child(
                         Input::new(&self.search)
@@ -1250,8 +1203,9 @@ impl Mio {
                                     .is_some_and(|o| !o.sources().is_empty()),
                                 |input| input.prefix(self.discovery_source_menu(cx)),
                             )
-                            .bg(color(mode, "--td-bg-color-container"))
-                            .h(px(30.5))
+                            .bg(white().opacity(0.14))
+                            .border_color(white().opacity(0.30))
+                            .h(px(35.))
                             .pl(px(15.5))
                             .rounded(px(20.))
                             .suffix(
@@ -1272,412 +1226,78 @@ impl Mio {
                             ),
                     ),
             )
-            // Offered only while a plugin that can identify songs is installed and enabled.
-            .when(crate::recognition::available(), |bar| {
-                bar.child(
-                    control(
-                        "recognize",
-                        "Record",
-                        self.t("music.recognize.startRecognize"),
-                        mode,
-                        cx,
-                    )
-                    .icon(crate::skin::icon("TD-Microphone").size(px(16.)))
-                    .on_click(cx.listener(|this, _, _, cx| this.go(Page::Recognize, cx))),
-                )
-            })
-            .child(div().flex_1())
             .child(
-                // `TitleBarControls.vue` .window-controls: 0.125rem between its children.
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
-                    .flex_shrink_0()
                     .items_center()
-                    .gap(rems(0.125))
-                    .child(
-                        // `BackupRestore.vue`: the cloud icon with the word "备份", and a green dot while
-                        // the S3 connection is up.
-                        div()
-                            .relative()
-                            .child(
-                                gpui_kit::base::Button::new("backup")
-                                    .accessibility_label(self.t("backup.backupAndRestore"))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .h(px(30.))
-                                    .pl(px(8.))
-                                    .pr(px(10.))
-                                    .rounded(px(999.))
-                                    .text_color(color(mode, "--td-text-color-secondary"))
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .line_height(px(12.))
-                                    .hover(move |s| {
-                                        s.bg(rgba(0x7d7d7d1f))
-                                            .text_color(color(mode, "--td-text-color-primary"))
-                                    })
-                                    .active(|s| s.bg(rgba(0x7d7d7d2e)))
-                                    .child(icon("BackupCloud").size(px(15.)))
-                                    .child(self.t("backup.backup"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_backup_dialog(window, cx)
-                                    })),
+                    .justify_end()
+                    .gap(rems(0.5))
+                    // Offered only while a plugin that can identify songs is installed and enabled.
+                    .when(crate::recognition::available(), |bar| {
+                        bar.child(
+                            control(
+                                "recognize",
+                                "Record",
+                                self.t("music.recognize.startRecognize"),
+                                mode,
+                                cx,
                             )
-                            .when(self.backup_connected(cx), |wrap| {
-                                wrap.child(
-                                    div()
-                                        .absolute()
-                                        .top(px(5.))
-                                        .right(px(7.))
-                                        .size(px(5.))
-                                        .rounded_full()
-                                        .bg(color(mode, "--td-success-color")),
-                                )
-                            }),
-                    )
-                    .child(
-                        control(
-                            "settings",
-                            "Settings",
-                            self.t("common.titleBar.settings"),
-                            mode,
-                            cx,
+                            .icon(crate::skin::icon("TD-Microphone").size(px(16.)))
+                            .on_click(cx.listener(|this, _, _, cx| this.go(Page::Recognize, cx))),
                         )
-                        .icon(glyph("shezhi").size(rems(1.)))
-                        .w(rems(2.25))
-                        .h(rems(2.25))
-                        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Appearance, cx))),
-                    )
+                    })
                     .child(
+                        // `TitleBarControls.vue` .window-controls: 0.125rem between its children.
                         div()
-                            .w(px(1.))
-                            .h(rems(1.))
-                            .mx(px(3.))
-                            .rounded(px(2.))
-                            .bg(color(mode, "--td-border-level-1-color")),
-                    )
-                    .child(self.window_buttons(cx)),
-            )
-    }
-    fn discover(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mode = self.ui_colors();
-        div()
-            .id("discover-setup")
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .px(rems(2.))
-            .py(px(24.))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(880.))
-                    .id("guide")
-                    .test_support()
-                    .p(px(40.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(24.))
-                    .items_center()
-                    .rounded(px(20.))
-                    .relative()
-                    .overflow_hidden()
-                    .border_1()
-                    .border_dashed()
-                    .border_color(color(mode, "--td-border-level-1-color"))
-                    .bg(color(mode, "--td-bg-color-container"))
-                    .child(img(guide_glow(mode.mode)).absolute().inset_0().size_full())
-                    .child(
-                        div()
-                            .size(px(72.))
-                            .id("orb")
-                            .test_support()
-                            .rounded(px(22.))
-                            .bg(linear_gradient(
-                                135.,
-                                linear_color_stop(color(mode, "--td-brand-color-1"), 0.),
-                                linear_color_stop(color(mode, "--td-brand-color-3"), 1.),
-                            ))
-                            .child(img("images/icon.png").size_full().rounded(px(22.))),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .id("copy")
-                            .test_support()
-                            .text_center()
-                            .child(
-                                div()
-                                    .id("title")
-                                    .test_support()
-                                    .text_size(rems(1.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .line_height(px(22.))
-                                    .mb(px(10.))
-                                    .child(self.t("music.find.configGuide")),
-                            )
-                            .child(
-                                div()
-                                    .id("description")
-                                    .test_support()
-                                    .max_w(px(580.))
-                                    .mx_auto()
-                                    .text_color(color(mode, "--td-text-color-secondary"))
-                                    .line_height(px(23.))
-                                    .child(self.t("music.find.guideDescription")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("cards")
-                            .test_support()
                             .flex()
-                            .justify_center()
-                            .gap(px(16.))
-                            .w_full()
-                            .children(
-                                [(
-                                    Page::PluginSettings,
-                                    "music.find.installListPlugin",
-                                    "music.find.installListPluginDesc",
-                                    "music.find.goToPluginManage",
-                                )]
-                                .into_iter()
-                                .map(
-                                    |(page, title, description, action)| {
-                                        div()
-                                            .id("primary")
-                                            .test_support()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .max_w(px(440.))
-                                            .min_h(px(168.))
-                                            .p(px(22.))
-                                            .flex()
-                                            .flex_col()
-                                            .justify_between()
-                                            .gap(px(20.))
-                                            .rounded(px(16.))
-                                            .border_1()
-                                            .border_color(mixed_color(
-                                                mode,
-                                                "--td-brand-color",
-                                                0.26,
-                                                "--td-border-level-1-color",
-                                            ))
-                                            .bg(mixed_color(
-                                                mode,
-                                                "--td-brand-color",
-                                                0.08,
-                                                "--td-bg-color-container",
-                                            ))
-                                            .child(
-                                                div()
-                                                    .child(
-                                                        div()
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .text_size(rems(1.))
-                                                            .line_height(px(22.))
-                                                            .mb(px(8.))
-                                                            .child(self.t(title)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_color(color(
-                                                                mode,
-                                                                "--td-text-color-secondary",
-                                                            ))
-                                                            .line_height(relative(1.6))
-                                                            .child(self.t(description)),
-                                                    ),
-                                            )
-                                            .child(
-                                                Button::new(SharedString::from(action))
-                                                    .label(self.t(action))
-                                                    .font_weight(FontWeight::NORMAL)
-                                                    .rounded(px(3.))
-                                                    .primary()
-                                                    .on_click(cx.listener(
-                                                        move |this, _, _, cx| this.go(page, cx),
-                                                    )),
-                                            )
-                                    },
-                                ),
-                            ),
-                    ),
-            )
-    }
-    /// The setup guide of `find.vue` at ≤768px: one column, a 60px logo, stacked full-width
-    /// cards with centered text and a full-width button.
-    fn discover_narrow(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let mode = self.ui_colors();
-        let gutter = (width * 0.04).clamp(16., 24.);
-        let top = (width * 0.035).clamp(14., 22.);
-        let pad = (width * 0.05).clamp(16., 24.);
-        let gap = (width * 0.035).clamp(12., 16.);
-        div()
-            .id("discover-setup")
-            .size_full()
-            .overflow_y_scroll()
-            .px(px(gutter))
-            // `.find-container` top gutter plus `.setup-state` 24px.
-            .pt(px(top + 24.))
-            .pb(px(24.))
-            .child(
-                div()
-                    .id("guide")
-                    .test_support()
-                    .w_full()
-                    .p(px(pad))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(gap))
-                    .rounded(px(18.))
-                    .relative()
-                    .overflow_hidden()
-                    .border_1()
-                    .border_dashed()
-                    .border_color(color(mode, "--td-border-level-1-color"))
-                    .bg(color(mode, "--td-bg-color-container"))
-                    .child(
-                        img(crate::skin::guide_glow_sized(
-                            mode.mode,
-                            (width - 2. * gutter) as u32,
-                            // Orb, copy, the card and the gaps and padding around them.
-                            (2. * pad + 60. + 80. + 136. + 3. * gap + 2.) as u32,
-                        ))
-                        .absolute()
-                        .inset_0()
-                        .size_full(),
-                    )
-                    .child(
-                        div()
-                            .size(px(60.))
-                            .id("orb")
-                            .test_support()
                             .flex_shrink_0()
-                            .rounded(px(18.))
-                            .bg(linear_gradient(
-                                135.,
-                                linear_color_stop(color(mode, "--td-brand-color-1"), 0.),
-                                linear_color_stop(color(mode, "--td-brand-color-3"), 1.),
-                            ))
-                            .child(img("images/icon.png").size_full().rounded(px(18.))),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(580.))
-                            .id("copy")
-                            .test_support()
-                            .text_center()
+                            .items_center()
+                            .gap(rems(0.125))
                             .child(
+                                // `BackupRestore.vue`: the cloud icon with the word "备份", and a green dot while
+                                // the S3 connection is up.
                                 div()
-                                    .id("title")
-                                    .test_support()
-                                    .text_size(rems(1.2))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .line_height(px(22.))
-                                    .mb(px(10.))
-                                    .child(self.t("music.find.configGuide")),
-                            )
-                            .child(
-                                div()
-                                    .id("description")
-                                    .test_support()
-                                    .max_w(px(580.))
-                                    .mx_auto()
-                                    // The browser breaks this sentence into two lines and leaves only its last two
-                                    // characters on the second; with the same text here the
-                                    // break falls one character earlier. The inset puts the
-                                    // limit where the browser's line ends (556px of ink).
-                                    .px(px(7.5))
-                                    .text_color(color(mode, "--td-text-color-secondary"))
-                                    .text_size(rems(0.9))
-                                    .line_height(px(24.))
-                                    .child(self.t("music.find.guideDescription")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("cards")
-                            .test_support()
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.))
-                            .w_full()
-                            .children(
-                                [(
-                                    Page::PluginSettings,
-                                    "music.find.installListPlugin",
-                                    "music.find.installListPluginDesc",
-                                    "music.find.goToPluginManage",
-                                )]
-                                .into_iter()
-                                .map(
-                                    |(page, title, description, action)| {
-                                        div()
-                                            .id("primary")
-                                            .test_support()
-                                            .w_full()
-                                            .p(px(14.))
+                                    .relative()
+                                    .child(
+                                        gpui_kit::base::Button::new("backup")
+                                            .accessibility_label(self.t("backup.backupAndRestore"))
                                             .flex()
-                                            .flex_col()
-                                            .gap(px(12.))
-                                            .text_center()
-                                            .rounded(px(16.))
-                                            .border_1()
-                                            .border_color(mixed_color(
-                                                mode,
-                                                "--td-brand-color",
-                                                0.26,
-                                                "--td-border-level-1-color",
-                                            ))
-                                            .bg(mixed_color(
-                                                mode,
-                                                "--td-brand-color",
-                                                0.08,
-                                                "--td-bg-color-container",
-                                            ))
-                                            .child(
-                                                div()
-                                                    .child(
-                                                        div()
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .text_size(rems(0.95))
-                                                            .line_height(px(21.))
-                                                            .mb(px(8.))
-                                                            .child(self.t(title)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_color(color(
-                                                                mode,
-                                                                "--td-text-color-secondary",
-                                                            ))
-                                                            .text_size(rems(0.82))
-                                                            .line_height(relative(1.6))
-                                                            .child(self.t(description)),
-                                                    ),
-                                            )
-                                            .child(
-                                                Button::new(SharedString::from(action))
-                                                    .label(self.t(action))
-                                                    .font_weight(FontWeight::NORMAL)
-                                                    .rounded(px(3.))
-                                                    .w_full()
-                                                    .min_h(px(44.))
-                                                    .primary()
-                                                    .on_click(cx.listener(
-                                                        move |this, _, _, cx| this.go(page, cx),
-                                                    )),
-                                            )
-                                    },
-                                ),
+                                            .items_center()
+                                            .gap(px(5.))
+                                            .h(px(30.))
+                                            .pl(px(8.))
+                                            .pr(px(10.))
+                                            .rounded(px(999.))
+                                            .text_color(color(mode, "--td-text-color-secondary"))
+                                            .text_size(px(12.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .line_height(px(12.))
+                                            .hover(move |s| {
+                                                s.bg(rgba(0x7d7d7d1f)).text_color(color(
+                                                    mode,
+                                                    "--td-text-color-primary",
+                                                ))
+                                            })
+                                            .active(|s| s.bg(rgba(0x7d7d7d2e)))
+                                            .child(icon("BackupCloud").size(px(15.)))
+                                            .child(self.t("backup.backup"))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.open_backup_dialog(window, cx)
+                                            })),
+                                    )
+                                    .when(self.backup_connected(cx), |wrap| {
+                                        wrap.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(5.))
+                                                .right(px(7.))
+                                                .size(px(5.))
+                                                .rounded_full()
+                                                .bg(color(mode, "--td-success-color")),
+                                        )
+                                    }),
                             ),
                     ),
             )
@@ -1687,8 +1307,6 @@ impl Mio {
             Page::Playlists => ("common.homeNav.playlists", "music.list.noSongs"),
             Page::Local => ("common.homeNav.local", "common.noData"),
             Page::Downloads => ("common.homeNav.download", "common.noData"),
-            Page::MusicSettings => ("music.find.configSubsonic", "music.find.subsonicDesc"),
-            Page::PluginSettings => ("music.find.installPlugin", "music.find.installPluginDesc"),
             Page::Search => ("common.search", "common.noData"),
             _ => ("common.titleBar.settings", "common.noData"),
         };
@@ -1778,28 +1396,45 @@ impl Mio {
                 "Ubuntu"
             }
             .into();
-            theme.primary = color(self.ui_colors(), "--td-brand-color");
-            theme.primary_foreground = color(self.ui_colors(), "--td-text-color-anti");
-            theme.button_primary = theme.primary;
-            theme.button_primary_hover = color(self.ui_colors(), "--td-brand-color-hover");
-            theme.button_primary_active = color(self.ui_colors(), "--td-brand-color-active");
-            theme.button_primary_foreground = theme.primary_foreground;
+            let colors = self.ui_colors();
+            let overlay = crate::skin::glass::overlay(colors.mode);
+            // The accent is white glass; switches take their green where they are built.
+            theme.primary = color(colors, "--td-brand-color");
+            theme.primary_foreground = color(colors, "--td-text-color-anti");
+            // Primary buttons are the brightest pane of glass rather than a solid white block.
+            theme.button_primary = white().opacity(0.26);
+            theme.button_primary_hover = white().opacity(0.36);
+            theme.button_primary_active = white().opacity(0.44);
+            theme.button_primary_foreground = white();
             // Outline danger text; solid danger fills keep the kit's fixed red and white label.
-            theme.danger = color(self.ui_colors(), "--td-error-color");
-            theme.background = color(self.ui_colors(), "--td-bg-color-page");
-            theme.foreground = color(self.ui_colors(), "--td-text-color-primary");
-            theme.button = color(self.ui_colors(), "--td-bg-color-component");
-            theme.button_hover = color(self.ui_colors(), "--td-bg-color-component-hover");
-            theme.button_active = color(self.ui_colors(), "--td-bg-color-component-active");
+            theme.danger = color(colors, "--td-error-color");
+            theme.background = overlay;
+            theme.foreground = color(colors, "--td-text-color-primary");
+            theme.button = color(colors, "--td-bg-color-component");
+            theme.button_hover = color(colors, "--td-bg-color-component-hover");
+            theme.button_active = color(colors, "--td-bg-color-component-active");
             theme.button_foreground = theme.foreground;
-            theme.border = color(self.ui_colors(), "--td-border-level-1-color");
-            theme.input = color(self.ui_colors(), "--td-bg-color-container");
-            theme.muted = color(self.ui_colors(), "--td-bg-color-component");
-            theme.muted_foreground = color(self.ui_colors(), "--td-text-color-placeholder");
-            theme.secondary = color(self.ui_colors(), "--td-bg-color-secondarycontainer");
-            theme.secondary_foreground = color(self.ui_colors(), "--td-text-color-secondary");
-            theme.popover = color(self.ui_colors(), "--td-bg-color-container");
+            theme.border = color(colors, "--td-border-level-1-color");
+            theme.input = white().opacity(0.30);
+            theme.muted = color(colors, "--td-bg-color-component");
+            theme.muted_foreground = color(colors, "--td-text-color-placeholder");
+            theme.secondary = color(colors, "--td-bg-color-secondarycontainer");
+            theme.secondary_foreground = color(colors, "--td-text-color-secondary");
+            theme.popover = overlay;
             theme.popover_foreground = theme.foreground;
+            theme.accent = white().opacity(0.14);
+            theme.accent_foreground = theme.foreground;
+            theme.list_hover = white().opacity(0.12);
+            theme.ring = white().opacity(0.55);
+            theme.caret = white();
+            theme.selection = white().opacity(0.30);
+            theme.switch = Hsla::from(rgb(0x1c2836)).opacity(0.42);
+            theme.switch_thumb = white();
+            theme.slider_bar = white();
+            theme.slider_thumb = white();
+            theme.scrollbar_thumb = white().opacity(0.24);
+            theme.scrollbar_thumb_hover = white().opacity(0.42);
+            theme.overlay = color(colors, "--td-mask-active");
         });
     }
     fn replace_player_queue(&mut self, queue: Vec<Song>) {
@@ -2185,7 +1820,7 @@ impl Mio {
         self.update_progress(window, cx);
         cx.notify();
     }
-    fn player_bar_tint(&self, desktop: bool) -> Hsla {
+    fn player_bar_tint(&self) -> Hsla {
         if self.full_player_open {
             black().opacity(32. / 255.)
         } else if let Some(palette) = self.theme_palette() {
@@ -2194,7 +1829,7 @@ impl Mio {
                 if palette.use_black_text {
                     (value * 255. + (255. - value * 255.) * 0.78).round() / 255.
                 } else {
-                    (value * 255. * if desktop { 0.65 } else { 0.35 }).round() / 255.
+                    (value * 255. * 0.65).round() / 255.
                 }
             };
             Hsla::from(Rgba {
@@ -2214,59 +1849,37 @@ impl Mio {
             )
         }
     }
-    fn player(
-        &self,
-        height: f32,
-        viewport_width: f32,
-        viewport_height: f32,
-        footer_extension: f32,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let desktop = viewport_width > 768.;
+    fn player(&self, height: f32, viewport_width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        // The bar is a glass dock: beside the rail on the pages, across the window over the
+        // immersive player.
+        let floating = !self.full_player_open;
+        let (dock_left, dock_right, dock_bottom) =
+            (if floating { SIDEBAR_WIDTH + 6. } else { 16. }, 16., 10.);
+        let card_height = height - dock_bottom;
+        let radius = px(22.);
         let mode = if self.full_player_open {
             Mode::Dark
         } else {
             self.mode
         };
-        let palette = self.theme_palette().map(|mut palette| {
-            if self.full_player_open
-                && (!self.background_config.enabled || self.cover_background.is_none())
-            {
-                palette.text = white().opacity(0.6);
-                palette.hover = white();
-            }
-            palette
-        });
-        let bar_tint = self.player_bar_tint(desktop);
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-        let mut footer_background = self
-            .cover_background
-            .clone()
-            .filter(|_| self.full_player_open && self.background_config.enabled)
-            .map(|image| {
-                img(image)
-                    .absolute()
-                    .w_full()
-                    .h(px(viewport_height))
-                    .top(px(height - viewport_height))
-                    .object_fit(ObjectFit::Cover)
-                    .into_any_element()
+        let palette = self
+            .theme_palette()
+            .filter(|_| !floating)
+            .map(|mut palette| {
+                if self.full_player_open
+                    && (!self.background_config.enabled || self.cover_background.is_none())
+                {
+                    palette.text = white().opacity(0.6);
+                    palette.hover = white();
+                }
+                palette
             });
-        #[cfg(target_os = "macos")]
-        if self.full_player_open
-            && self.background_config.enabled
-            && let Some(frame) = self.background.frame()
-        {
-            footer_background = Some(
-                surface(frame)
-                    .absolute()
-                    .w_full()
-                    .h(px(viewport_height))
-                    .top(px(height - viewport_height))
-                    .object_fit(ObjectFit::Fill)
-                    .into_any_element(),
-            );
-        }
+        // The dock is a lit pane of glass until a cover palette gives it a colour of its own.
+        let dock_wash = self
+            .theme_palette()
+            .filter(|_| floating && self.player.song().is_some())
+            .map(|palette| palette.main.opacity(0.2));
+        let dock_fill = crate::skin::glass::panel_fill(floating);
         let control =
             |id: &'static str, name: &'static str, label: String, mode: Mode, _cx: &App| {
                 let text = palette
@@ -2275,8 +1888,21 @@ impl Mio {
                 let hover = palette
                     .map(|p| p.hover)
                     .unwrap_or_else(|| color(mode, "--player-text-hover-idle"));
-                let play = matches!(id, "play" | "mobile-play");
-                crate::skin::colored_control(
+                let play = id == "play";
+                // Without a cover palette the play button is the white disc with dark ink.
+                let ink = color(mode, "--td-text-color-anti");
+                let hover = if play && palette.is_none() {
+                    ink
+                } else {
+                    hover
+                };
+                let glyph_size = match id {
+                    "play" => Some(20.),
+                    "previous" | "next" => Some(22.),
+                    _ => None,
+                };
+                crate::skin::sized_control(
+                    glyph_size,
                     id,
                     name,
                     label,
@@ -2286,7 +1912,7 @@ impl Mio {
                         if palette.is_some() {
                             white().opacity(0.2)
                         } else {
-                            color(mode, "--player-btn-bg-idle")
+                            white()
                         }
                     } else {
                         transparent_black()
@@ -2295,7 +1921,7 @@ impl Mio {
                         if palette.is_some() {
                             white().opacity(0.33)
                         } else {
-                            color(mode, "--player-btn-bg-hover-idle")
+                            white().opacity(0.88)
                         }
                     } else {
                         transparent_black()
@@ -2331,110 +1957,144 @@ impl Mio {
                         .unwrap_or_else(|| self.t("play.welcomeSinger"))
                 }
             });
+        // Playback progress is the dock's top edge, inside its hairline.
+        let (edge_width, edge_radius) = (viewport_width - dock_left - dock_right - 2., 21.);
+        let track = if active {
+            edge_playback_slider(
+                &self.progress,
+                &self.progress_pressed,
+                !usable,
+                mode,
+                cx,
+                palette.map(|p| (p.main, p.hover)),
+                edge_width,
+                edge_radius,
+            )
+            .into_any_element()
+        } else {
+            edge_line(edge_radius, color(mode, "--td-border-level-1-color")).into_any_element()
+        };
+        let clock_color = palette
+            .map(|p| p.text)
+            .unwrap_or_else(|| color(mode, "--player-text-idle"));
+        let elapsed = time(self.player.position);
+        let total = time(self.player.duration);
         div()
             .id("player-bar")
             .test_support()
             .relative()
             .w_full()
-            .h(px(height + footer_extension))
+            .h(px(card_height))
             .flex_shrink_0()
             .flex()
             .flex_col()
+            .ml(px(dock_left))
+            .w(px(viewport_width - dock_left - dock_right))
+            .rounded(radius)
+            .border_1()
+            .border_color(white().opacity(if floating { 0.40 } else { 0.18 }))
             .shadow(vec![
-                BoxShadow::new(px(0.), px(-1.), black().opacity(57. / 255.)).blur_radius(px(8.)),
+                BoxShadow::new(px(0.), px(14.), rgba(0x0c162247).into())
+                    .blur_radius(px(30.))
+                    .spread_radius(px(-6.)),
+                crate::skin::glass::inner_highlight(if floating { 0.55 } else { 0.18 }),
             ])
-            .bg(if self.full_player_open {
-                Hsla::from(rgb(0x19232b))
-            } else {
-                bar_tint
-            })
+            .bg(dock_fill)
             .when(cfg!(target_os = "macos"), |bar| bar.bg(transparent_black()))
-            .when(self.full_player_open, |bar| {
-                bar.child(
-                    div()
-                        .absolute()
-                        .size_full()
-                        .overflow_hidden()
-                        .when(cfg!(target_os = "macos"), |base| base.bg(rgb(0x19232b)))
-                        .children(footer_background)
-                        .when(!cfg!(target_os = "macos"), |base| {
-                            base.child(div().absolute().size_full().bg(black().opacity(32. / 255.)))
-                        }),
-                )
+            .when_some(dock_wash, |bar, wash| {
+                bar.child(div().absolute().size_full().rounded(radius).bg(wash))
             })
+            // The sheen along the upper half of the glass.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(relative(0.5))
+                    .rounded_t(radius)
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(white().opacity(if floating { 0.10 } else { 0.05 }), 0.),
+                        linear_color_stop(white().opacity(0.0), 1.),
+                    )),
+            )
             .when(cfg!(target_os = "macos"), |bar| {
                 #[cfg(target_os = "macos")]
                 {
+                    // Over the immersive player the blur keeps the colours it finds.
+                    let saturation = if floating { 1.95 } else { 1.2 };
                     bar.child(
                         canvas(
                             |_, _, _| (),
-                            |bounds, _, window, _| {
-                                window.paint_backdrop(bounds, Corners::all(px(0.)), 8., 1.8);
+                            move |bounds, _, window, _| {
+                                window.paint_backdrop(
+                                    bounds,
+                                    Corners::all(radius),
+                                    30.,
+                                    saturation,
+                                );
                             },
                         )
                         .absolute()
                         .size_full(),
                     )
-                    .child(div().absolute().size_full().bg(bar_tint))
+                    .child(div().absolute().size_full().rounded(radius).bg(dock_fill))
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
-                    let _ = bar_tint;
                     bar
                 }
             })
-            .child(if active {
-                div()
-                    .absolute()
-                    .top_0()
-                    .h(px(4.))
-                    .w_full()
-                    .child(colored_playback_slider(
-                        &self.progress,
-                        &self.progress_pressed,
-                        !usable,
-                        mode,
-                        cx,
-                        palette.map(|p| (p.main, p.hover)),
-                    ))
-                    .into_any_element()
-            } else {
-                div()
-                    .absolute()
-                    .top_0()
-                    .h(px(4.))
-                    .w_full()
-                    .bg(color(mode, "--player-bg-idle"))
-                    .into_any_element()
-            })
             .child(
                 div()
-                    .h(px(height - 4.))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(4.))
+                    .child(track),
+            )
+            .child(
+                div()
+                    .h(px(card_height - 6.))
+                    .mt(px(4.))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(px(if desktop {
-                        40.
-                    } else {
-                        (viewport_width * 0.04).clamp(16., 24.) - 6.
-                    }))
+                    .px(px(14.))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .items_center()
-                            // `.left-section { padding-top: 2px }`
-                            .pt(px(2.))
+                            // Nothing playing yet: a tile holds the cover's place.
+                            .when(!active, |row| {
+                                row.child(
+                                    div()
+                                        .size(px(46.))
+                                        .flex_shrink_0()
+                                        .mr(px(10.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(12.))
+                                        .bg(white().opacity(0.12))
+                                        .child(
+                                            icon("TD-Music").size(px(18.)).text_color(clock_color),
+                                        ),
+                                )
+                            })
                             .when(active, |row| {
                                 row.child(
                                     img(self.cover.clone().map(ImageSource::from).unwrap_or_else(
                                         || ImageSource::from("images/default-cover.png"),
                                     ))
-                                    .size(px(if desktop { 50. } else { 42. }))
-                                    .rounded(px(if desktop { 4. } else { 6. }))
-                                    .mr(px(if desktop { 12. } else { 10. }))
+                                    .size(px(46.))
+                                    .rounded(px(12.))
+                                    .mr(px(10.))
                                     .flex_shrink_0()
                                     .id("open-full-player-cover")
                                     .cursor_pointer()
@@ -2460,80 +2120,78 @@ impl Mio {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_full_player(window, cx)
                                     }))
-                                    .when(desktop && active, |text| text.max_w(px(190.)))
-                                    .when(viewport_width <= 576., |text| text.max_w(px(140.)))
-                                    .when(!desktop, |text| text.flex_1().mr(px(0.)))
+                                    .when(active, |text| text.max_w(px(190.)))
                                     .child(
                                         div()
-                                            .text_size(px(if desktop { 14. } else { 13. }))
+                                            .text_size(px(14.))
                                             // `line-height: normal` of PingFang SC, rounded
                                             // the way the browser does.
-                                            .line_height(px(if desktop { 21. } else { 18. }))
+                                            .line_height(px(21.))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(palette.map(|p| p.hover).unwrap_or_else(
                                                 || color(mode, "--td-brand-color-active"),
                                             ))
-                                            .mb(px(if desktop { 4. } else { 2. }))
-                                            .text_ellipsis()
+                                            .mb(px(4.))
+                                            // One line each, never wrapped.
+                                            .w_full()
+                                            .truncate()
                                             .child(title),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(if desktop { 12. } else { 11. }))
-                                            .line_height(px(if desktop { 17. } else { 16. }))
+                                            .text_size(px(12.))
+                                            .line_height(px(17.))
                                             .text_color(palette.map(|p| p.text).unwrap_or_else(
                                                 || color(mode, "--player-text-idle"),
                                             ))
-                                            .text_ellipsis()
+                                            .max_w_full()
+                                            .truncate()
                                             .child(subtitle),
                                     ),
                             )
-                            .when(desktop, |row| {
-                                row.child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(3.))
-                                        .child(self.favorite_button(
-                                            "like",
-                                            self.player.song(),
-                                            false,
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.))
+                                    .child(self.favorite_button(
+                                        "like",
+                                        self.player.song(),
+                                        false,
+                                        cx,
+                                    ))
+                                    .child(
+                                        control(
+                                            "download-track",
+                                            "Download",
+                                            self.t("play.download"),
+                                            mode,
                                             cx,
-                                        ))
-                                        .child(
-                                            control(
-                                                "download-track",
-                                                "Download",
-                                                self.t("play.download"),
-                                                mode,
-                                                cx,
-                                            )
-                                            .disabled(
-                                                self.online.is_none()
-                                                    || !self
-                                                        .player
-                                                        .song()
-                                                        .is_some_and(crate::online::is_online),
-                                            )
-                                            .on_click(
-                                                cx.listener(|this, _, window, cx| {
-                                                    if let Some(song) = this.player.song().cloned()
-                                                    {
-                                                        this.download_songs(vec![song], window, cx);
-                                                    }
-                                                }),
-                                            ),
+                                        )
+                                        .disabled(
+                                            self.online.is_none()
+                                                || !self
+                                                    .player
+                                                    .song()
+                                                    .is_some_and(crate::online::is_online),
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                if let Some(song) = this.player.song().cloned() {
+                                                    this.download_songs(vec![song], window, cx);
+                                                }
+                                            }),
                                         ),
-                                )
-                            }),
+                                    ),
+                            ),
                     )
                     .child(
                         div()
-                            .flex_1()
                             .flex()
+                            .flex_shrink_0()
                             .items_center()
                             .justify_center()
-                            .gap(px(16.))
+                            .gap(px(14.))
                             .child(
                                 control(
                                     "previous",
@@ -2543,6 +2201,7 @@ impl Mio {
                                     cx,
                                 )
                                 .disabled(!active)
+                                .size(px(32.))
                                 .on_click(cx.listener(|this, _, _, cx| this.step_track(false, cx))),
                             )
                             .child(
@@ -2561,11 +2220,14 @@ impl Mio {
                                     mode,
                                     cx,
                                 )
-                                .size(px(42.))
+                                .size(px(36.))
                                 .bg(if palette.is_some() {
                                     white().opacity(0.2)
-                                } else {
+                                } else if floating {
                                     color(mode, "--player-btn-bg-idle")
+                                } else {
+                                    // Dark ink needs the bright disc on the dark player.
+                                    white().opacity(0.9)
                                 })
                                 .disabled(!usable)
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
@@ -2573,11 +2235,11 @@ impl Mio {
                             .child(
                                 control("next", "SkipNext", self.t("common.next"), mode, cx)
                                     .disabled(!active)
+                                    .size(px(32.))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.step_track(true, cx)),
                                     ),
-                            )
-                            .when(!desktop, |row| row.hidden()),
+                            ),
                     )
                     .child(
                         div()
@@ -2590,16 +2252,8 @@ impl Mio {
                                 div()
                                     .text_size(px(12.))
                                     .line_height(px(12.))
-                                    .text_color(
-                                        palette
-                                            .map(|p| p.text)
-                                            .unwrap_or_else(|| color(mode, "--player-text-idle")),
-                                    )
-                                    .child(format!(
-                                        "{} / {}",
-                                        time(self.player.position),
-                                        time(self.player.duration)
-                                    )),
+                                    .text_color(clock_color)
+                                    .child(format!("{elapsed} / {total}")),
                             )
                             .child(
                                 div()
@@ -2682,102 +2336,8 @@ impl Mio {
                                                 ))
                                             }),
                                     ),
-                            )
-                            .when(!desktop, |row| row.hidden()),
-                    )
-                    .when(!desktop, |row| {
-                        row.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_shrink_0()
-                                .ml(px(4.))
-                                .child(self.favorite_button(
-                                    "mobile-like",
-                                    self.player.song(),
-                                    false,
-                                    cx,
-                                ))
-                                .child(
-                                    control(
-                                        "mobile-previous",
-                                        "SkipPrev",
-                                        self.t("common.previous"),
-                                        mode,
-                                        cx,
-                                    )
-                                    .disabled(false)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.step_track(false, cx)),
-                                    ),
-                                )
-                                .child(
-                                    control(
-                                        "mobile-play",
-                                        if self.player.status == Status::Playing {
-                                            "Pause"
-                                        } else {
-                                            "PlayFilled"
-                                        },
-                                        if self.player.status == Status::Playing {
-                                            self.t("common.pause")
-                                        } else {
-                                            self.t("common.play")
-                                        },
-                                        mode,
-                                        cx,
-                                    )
-                                    .disabled(self.player.status == Status::Loading)
-                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
-                                )
-                                .child(
-                                    control(
-                                        "mobile-next",
-                                        "SkipNext",
-                                        self.t("common.next"),
-                                        mode,
-                                        cx,
-                                    )
-                                    .disabled(false)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.step_track(true, cx)),
-                                    ),
-                                )
-                                .when(
-                                    self.full_player_open && self.comment_item().is_some(),
-                                    |row| {
-                                        row.child(
-                                            control(
-                                                "mobile-comments",
-                                                "Chat",
-                                                self.t("play.comment"),
-                                                mode,
-                                                cx,
-                                            )
-                                            .on_click(
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.toggle_comments(window, cx)
-                                                }),
-                                            ),
-                                        )
-                                    },
-                                )
-                                .child(
-                                    control(
-                                        "mobile-queue",
-                                        "PlayList",
-                                        self.t("play.playlist"),
-                                        mode,
-                                        cx,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.toggle_queue(cx);
-                                        },
-                                    )),
-                                ),
-                        )
-                    }),
+                            ),
+                    ),
             )
     }
 }
@@ -2832,20 +2392,9 @@ impl Render for Mio {
         }
         self.pump_album_covers(cx);
         let size = window.viewport_size();
-        let desktop = f32::from(size.width) > 768.;
-        let compact_home = !desktop && !self.full_player_open;
-        let footer_extension = if compact_home { 74. } else { 0. };
         self.update_queue_gesture(true, window, cx);
-        self.update_queue_tip(desktop, window, cx);
-        if self.player_idle.desktop != desktop {
-            self.player_idle.desktop = desktop;
-            if !desktop || !self.player_idle.manual {
-                self.player_idle.hidden = false;
-                self.wake_player(cx);
-            }
-        }
-        if !desktop
-            || self.queue_open
+        self.update_queue_tip(window, cx);
+        if self.queue_open
             || (self.full_player_open && self.player_idle.hidden)
             || !window.is_window_active()
         {
@@ -2860,12 +2409,27 @@ impl Render for Mio {
         #[cfg(target_os = "macos")]
         self.update_background(window, cx);
         window.set_rem_size(px(mio_tokens::rem_size(f32::from(size.width))));
-        // Wide settings have their own layout; compact settings share the player and navigation.
+        // Settings have their own layout.
+        let accent = self.ui_colors().song.map(|song| song.base);
+        let (mode, playing) = (self.mode, self.player.status == Status::Playing);
+        let covered = self.full_player_open && self.player_motion.visibility >= 1.;
+        self.atmosphere.update(cx, |atmosphere, cx| {
+            atmosphere.follow(mode, accent, playing, covered, cx)
+        });
+        let living = self.atmosphere.clone();
+        let atmosphere = || living.clone();
+        let framed = |page: AnyElement, colors: crate::skin::Colors| {
+            div()
+                .relative()
+                .size_full()
+                .text_color(color(colors, "--td-text-color-primary"))
+                .child(atmosphere())
+                .child(div().relative().size_full().child(page))
+                .into_any_element()
+        };
         if self.navigation.current() == Page::Welcome {
-            return self.welcome_page(window, cx).into_any_element();
-        }
-        if desktop && self.navigation.current() == Page::Appearance && !self.full_player_open {
-            return self.settings_root(window, cx);
+            let page = self.welcome_page(window, cx).into_any_element();
+            return framed(page, self.ui_colors());
         }
         div()
             .id("mio-root")
@@ -2873,15 +2437,6 @@ impl Render for Mio {
             .on_mouse_move(cx.listener(|this, _, _, cx| this.wake_player(cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.online_discovery.more_categories || this.comments.open {
-                    return;
-                }
-                if f32::from(window.viewport_size().width) <= 768.
-                    && this.navigation.current() == Page::Appearance
-                    && !this.full_player_open
-                    && !this.queue_open
-                    && this.compact_settings_key(event, window, cx)
-                {
-                    cx.stop_propagation();
                     return;
                 }
                 if this.in_app_key(event, window, cx) {
@@ -2929,7 +2484,7 @@ impl Render for Mio {
             .font_weight(FontWeight::NORMAL)
             .line_height(relative(1.6))
             .text_color(color(self.ui_colors(), "--td-text-color-primary"))
-            .bg(color(self.mode, "--td-bg-color-page"))
+            .child(atmosphere())
             .child(
                 div()
                     .id("workspace-focus-group")
@@ -2940,47 +2495,31 @@ impl Render for Mio {
                     .flex_1()
                     .min_h_0()
                     .bg(color(self.ui_colors(), "--td-bg-color-page"))
+                    // First, so it keeps its place in the tab order; the full player covers it.
+                    .when(self.player_motion.visibility < 1., |body| {
+                        body.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .h(px(f32::from(size.height)))
+                                .child(self.sidebar(f32::from(size.height), window, cx)),
+                        )
+                    })
                     .child(if self.player_motion.visibility < 1. {
                         div()
                             .size_full()
                             .min_h_0()
                             .flex()
-                            .when(desktop, |body| {
-                                body.child(self.sidebar(f32::from(size.height), cx))
-                            })
+                            // The rail itself spans the window and is placed below.
+                            .child(div().w(px(SIDEBAR_WIDTH)).flex_shrink_0())
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .when(!desktop, |body| body.bg(self.compact_page_background()))
-                                    .when(desktop, |body| {
-                                        body.bg(workspace_background(
-                                            self.ui_colors(),
-                                            f32::from(size.height),
-                                            f32::from(size.height)
-                                                - mio_tokens::player_height(f32::from(size.height)),
-                                            -1.1,
-                                            0.15,
-                                        ))
-                                    })
-                                    .when(desktop, |body| body.child(self.header(cx)))
-                                    .when(
-                                        !desktop
-                                            && !self.navigation.current().is_song_detail()
-                                            && !matches!(
-                                                self.navigation.current(),
-                                                Page::OnlinePlaylist
-                                                    | Page::Singer
-                                                    | Page::Appearance
-                                            ),
-                                        |body| {
-                                            body.child(
-                                                self.compact_header(f32::from(size.width), cx),
-                                            )
-                                        },
-                                    )
+                                    .child(self.header(f32::from(size.width) - SIDEBAR_WIDTH, cx))
                                     .child(
                                         div()
                                             .id("page-focus-group")
@@ -2997,74 +2536,50 @@ impl Render for Mio {
                                                     self.online_discovery_page(window, cx)
                                                         .into_any_element()
                                                 }
-                                                Page::Recent => self
-                                                    .recent_page(
-                                                        !desktop,
-                                                        f32::from(size.width),
-                                                        cx,
-                                                    )
-                                                    .into_any_element(),
-                                                Page::Recognize => self
-                                                    .recognize_page(
-                                                        !desktop,
-                                                        f32::from(size.width),
-                                                        cx,
-                                                    )
-                                                    .into_any_element(),
+                                                Page::Recent => {
+                                                    self.recent_page(cx).into_any_element()
+                                                }
+                                                Page::Recognize => {
+                                                    self.recognize_page(cx).into_any_element()
+                                                }
                                                 Page::Profile => {
                                                     self.profile_page(cx).into_any_element()
                                                 }
-                                                Page::Discover if !desktop => self
-                                                    .discover_narrow(f32::from(size.width), cx)
-                                                    .into_any_element(),
                                                 Page::Discover => {
                                                     self.discover(cx).into_any_element()
                                                 }
-                                                Page::MusicSettings => div().into_any_element(),
                                                 Page::Search => self
                                                     .search_page(
-                                                        !desktop,
                                                         f32::from(size.width),
                                                         f32::from(window.rem_size()),
                                                         cx,
                                                     )
                                                     .into_any_element(),
-                                                Page::Local => self
-                                                    .local_music_page(
-                                                        !desktop,
-                                                        f32::from(size.width),
-                                                        cx,
-                                                    )
-                                                    .into_any_element(),
+                                                Page::Local => {
+                                                    self.local_music_page(cx).into_any_element()
+                                                }
                                                 Page::LocalTagEditor => self
                                                     .local_tag_editor_page(cx)
                                                     .into_any_element(),
                                                 Page::Downloads => self
-                                                    .downloads_page(
-                                                        !desktop,
-                                                        f32::from(size.width),
-                                                        window,
-                                                        cx,
-                                                    )
+                                                    .downloads_page(window, cx)
                                                     .into_any_element(),
                                                 Page::OnlinePlaylist => self
-                                                    .online_playlist_page(!desktop, window, cx)
+                                                    .online_playlist_page(window, cx)
                                                     .into_any_element(),
                                                 Page::Singer => self
-                                                    .singer_page(
-                                                        !desktop,
-                                                        f32::from(size.width),
-                                                        f32::from(window.rem_size()),
-                                                        cx,
-                                                    )
+                                                    .singer_page(f32::from(size.width), window, cx)
                                                     .into_any_element(),
                                                 Page::Playlists => self
                                                     .playlists_page(window, cx)
                                                     .into_any_element(),
-                                                Page::Playlist => self
-                                                    .song_list(!desktop, window, cx)
-                                                    .into_any_element(),
-                                                Page::Appearance => self.settings_root(window, cx),
+                                                Page::Playlist => {
+                                                    self.song_list(window, cx).into_any_element()
+                                                }
+                                                Page::Appearance => self.settings_page(window, cx),
+                                                Page::Effects => self.effects_page(window, cx),
+                                                Page::Sources => self.sources_page(window, cx),
+                                                Page::About => self.about_page(window, cx),
                                                 _ => self.pending_page().into_any_element(),
                                             }),
                                     ),
@@ -3081,12 +2596,8 @@ impl Render for Mio {
                                     * (f32::from(size.height)
                                         - mio_tokens::player_height(f32::from(size.height)))))
                                 .w_full()
-                                .h(px(f32::from(size.height)
-                                    - if self.player_idle.hidden {
-                                        0.
-                                    } else {
-                                        mio_tokens::player_height(f32::from(size.height))
-                                    }))
+                                // The whole window: the bar's glass floats over its background.
+                                .h(px(f32::from(size.height)))
                                 .child(self.full_player(
                                     f32::from(size.width),
                                     f32::from(size.height),
@@ -3104,9 +2615,7 @@ impl Render for Mio {
                     .tab_stop(false)
                     .relative()
                     .w_full()
-                    .h(px(
-                        mio_tokens::player_height(f32::from(size.height)) + footer_extension
-                    ))
+                    .h(px(mio_tokens::player_height(f32::from(size.height))))
                     .flex_shrink_0()
                     .child(
                         div()
@@ -3120,34 +2629,18 @@ impl Render for Mio {
                             .child(self.player(
                                 mio_tokens::player_height(f32::from(size.height)),
                                 f32::from(size.width),
-                                f32::from(size.height),
-                                footer_extension,
                                 cx,
                             )),
                     ),
             )
-            .when(compact_home, |root| {
-                root.child(self.compact_bottom_navigation(f32::from(size.width), cx))
-            })
-            .when(
-                !desktop
-                    && !self.full_player_open
-                    && (self.navigation.current().is_song_detail()
-                        || self.navigation.current() == Page::OnlinePlaylist),
-                |root| root.child(self.compact_detail_back(f32::from(size.width), cx)),
-            )
+            // Above the page and the full player, which both start at the window's corner.
+            .child(self.traffic_lights(cx))
             .when(self.comments.open, |root| {
                 root.child(self.comments_overlay(f32::from(size.width), f32::from(size.height), cx))
             })
             .when(
                 self.queue_open || self.player_motion.queue_visibility > 0.,
                 |root| root.child(self.queue_drawer(size, cx)),
-            )
-            .when(
-                !desktop
-                    && self.navigation.current() == Page::Discover
-                    && self.online_discovery.more_categories,
-                |root| root.child(self.discovery_category_sheet(size, cx)),
             )
             .when(self.context_actions.is_some(), |root| {
                 root.child(self.render_context_actions(cx))
@@ -3402,11 +2895,7 @@ mod tests {
             window.draw(cx).clear(cx);
             window.click("common.homeNav.local", cx);
             assert_eq!(view.read(cx).navigation.current(), Page::Local);
-            window.click("back", cx);
-            assert_eq!(view.read(cx).navigation.current(), Page::Discover);
-            window.click("forward", cx);
-            assert_eq!(view.read(cx).navigation.current(), Page::Local);
-            window.click("settings", cx);
+            window.click("settings.title", cx);
             assert_eq!(view.read(cx).navigation.current(), Page::Appearance);
             // The settings page has no theme or locale toggle: the language is a select.
             view.update(cx, |this, cx| this.set_language("en-US", window, cx));

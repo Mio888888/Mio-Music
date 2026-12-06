@@ -212,17 +212,15 @@ impl Mio {
             .role(Role::Menu)
             .track_focus(&self.context_focus)
             .min_w(px(menu.width))
-            .rounded(px(10.))
-            .p(px(4.))
+            .rounded(px(18.))
+            .p(px(6.))
             .flex()
             .flex_col()
-            .bg(color(colors, "--td-bg-color-container"))
+            .relative()
             .text_color(color(colors, "--td-text-color-primary"))
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(4.), black().opacity(0.15)).blur_radius(px(12.)),
-                BoxShadow::new(px(0.), px(0.), color(colors, "--td-border-level-1-color"))
-                    .spread_radius(px(1.)),
-            ])
+            .border_1()
+            .border_color(crate::skin::glass::overlay_border())
+            .shadow(crate::skin::glass::overlay_shadow())
             .occlude()
             .on_key_down(cx.listener(Self::context_key))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -230,6 +228,35 @@ impl Mio {
             .on_mouse_down_out(
                 cx.listener(|this, _, window, cx| this.close_context_actions(window, cx)),
             );
+        #[cfg(target_os = "macos")]
+        {
+            content = content.child(
+                canvas(
+                    |_, _, _| (),
+                    |bounds, _, window, _| {
+                        window.paint_backdrop(bounds, Corners::all(px(18.)), 28., 1.9);
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
+        }
+        let fill = color(colors, "--mobile-glass-bg-strong");
+        content = content.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .rounded(px(18.))
+                .bg(if cfg!(target_os = "macos") {
+                    fill.opacity(0.78)
+                } else {
+                    fill
+                }),
+        );
         for (index, item) in menu.items.iter().enumerate() {
             if item.label.is_empty() {
                 content = content.child(
@@ -302,6 +329,20 @@ impl Mio {
                     })),
             );
         }
+        // The menu drops in; reopening elsewhere replays it.
+        let reduced = cx.reduce_motion();
+        let content = content.with_animation(
+            SharedString::from(format!(
+                "context-pop-{}-{}",
+                f32::from(menu.position.x),
+                f32::from(menu.position.y)
+            )),
+            Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()),
+            move |menu, delta| {
+                let delta = if reduced { 1. } else { delta };
+                menu.opacity(delta).top(px((delta - 1.) * 8.))
+            },
+        );
         deferred(
             anchored()
                 .position(menu.position)

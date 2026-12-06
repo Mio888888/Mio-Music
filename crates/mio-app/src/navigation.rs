@@ -13,9 +13,13 @@ pub enum Page {
     Local,
     LocalTagEditor,
     Downloads,
-    MusicSettings,
-    PluginSettings,
+    /// Music sources and plugins, a destination of the rail.
+    Sources,
     Appearance,
+    /// About, a page of its own.
+    About,
+    /// The equalizer and audio effects, a destination of the rail.
+    Effects,
     Search,
     Playlist,
     /// A playlist from an online source; unrelated to Subsonic albums and local playlists.
@@ -42,6 +46,12 @@ pub struct OnlinePlaylistRef {
     pub description: String,
     /// The ID is an album's: the singer page routes album cards through the list page.
     pub album: bool,
+}
+impl OnlinePlaylistRef {
+    /// A ranking chart, whose song order is its ranking.
+    pub fn is_chart(&self) -> bool {
+        self.id.starts_with("__chart__:")
+    }
 }
 impl Page {
     pub fn is_song_detail(self) -> bool {

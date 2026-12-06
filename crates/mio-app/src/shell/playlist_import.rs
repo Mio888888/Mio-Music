@@ -11,9 +11,7 @@ impl Mio {
         let colors = self.ui_colors();
         let english = self.english;
         window.open_dialog(cx, move |dialog, window, _cx| {
-            let narrow = window.viewport_size().width <= px(768.);
             let width = f32::from(window.viewport_size().width);
-            let gutter = (width * 0.04).clamp(16., 24.);
             let primary = color(colors, "--td-text-color-primary");
             let secondary = color(colors, "--td-text-color-secondary");
             let brand = color(colors, "--td-brand-color");
@@ -45,9 +43,9 @@ impl Mio {
                         .accessibility_label(text(title))
                         .w_full()
                         .min_h(px(60.))
-                        .px(px(if narrow { 14. } else { 16. }))
-                        .py(px(if narrow { 12. } else { 14. }))
-                        .rounded(px(if narrow { 14. } else { 13. }))
+                        .px(px(16.))
+                        .py(px(14.))
+                        .rounded(px(13.))
                         .border_1()
                         .border_color(primary.opacity(0.08))
                         .bg(primary.opacity(0.05))
@@ -114,28 +112,16 @@ impl Mio {
                 );
             }
             let content = div()
-                .p(px(if narrow { 16. } else { 28. }))
-                .when(narrow, |root| root.pt(px(12.)))
+                .p(px(28.))
                 .flex()
                 .flex_col()
                 .text_color(primary)
-                .when(narrow, |root| {
-                    root.child(
-                        div()
-                            .w(px(38.))
-                            .h(px(4.))
-                            .mx_auto()
-                            .mb(px(12.))
-                            .rounded(px(999.))
-                            .bg(rgb(0x787880).opacity(0.36)),
-                    )
-                })
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .mb(px(if narrow { 16. } else { 20. }))
+                        .mb(px(20.))
                         .child(
                             div()
                                 .flex()
@@ -143,7 +129,7 @@ impl Mio {
                                 .gap(px(12.))
                                 .child(
                                     div()
-                                        .size(px(if narrow { 38. } else { 42. }))
+                                        .size(px(42.))
                                         .rounded(px(13.))
                                         .border_1()
                                         .border_color(primary.opacity(0.08))
@@ -170,8 +156,8 @@ impl Mio {
                         .child(
                             gpui_kit::base::Button::new("close-playlist-import")
                                 .accessibility_label(text("common.titleBar.close"))
-                                .size(px(if narrow { 44. } else { 30. }))
-                                .rounded(px(if narrow { 999. } else { 9. }))
+                                .size(px(30.))
+                                .rounded(px(9.))
                                 .border_1()
                                 .border_color(primary.opacity(0.08))
                                 .bg(primary.opacity(0.03))
@@ -190,26 +176,17 @@ impl Mio {
                 )
                 .child(options);
             dialog
-                .w(px((width - if narrow { 2. * gutter } else { 32. })
-                    .min(if narrow { 440. } else { 500. })))
+                .w(px((width - 32.).min(500.)))
                 .margin_top((window.viewport_size().height - px(352.)).max(px(24.)) / 2.)
-                .when(narrow, |dialog| dialog.bottom_offset(px(12.)))
                 .rounded(px(22.))
                 .p(px(0.))
                 .gap(px(0.))
                 .bg(glass_dialog_bg(colors))
                 .border_color(glass_dialog_border(colors))
-                .overlay_tint(if narrow {
-                    color(colors, "--mobile-scrim")
-                } else {
-                    black().opacity(0.45)
-                })
+                .overlay_tint(black().opacity(0.45))
                 .when(cfg!(target_os = "macos"), |dialog| {
                     dialog
-                        .overlay_filter(
-                            if narrow { 12. } else { 8. },
-                            if narrow { 1.8 } else { 1.4 },
-                        )
+                        .overlay_filter(8., 1.4)
                         .surface_filter(6.56, 1.8, px(22.))
                 })
                 .close_button(false)

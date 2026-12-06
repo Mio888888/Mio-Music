@@ -45,7 +45,7 @@ impl RenderOnce for InlineCover {
                     self.id
                 )))
                 .size_full()
-                .rounded_t(px(self.radius))
+                .rounded(px(self.radius))
                 .object_fit(ObjectFit::Cover),
             )
             .child(

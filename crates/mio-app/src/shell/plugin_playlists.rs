@@ -73,7 +73,7 @@ impl Mio {
                 .p(px(0.))
                 .gap(px(0.))
                 .rounded(px(22.))
-                .bg(color(colors, "--td-bg-color-container"))
+                .bg(color(colors, "--mobile-glass-bg-strong"))
                 .close_button(false)
                 .on_ok(|_, _, _| false)
                 .on_cancel(move |_, _, cx| !guard.read(cx).importing)

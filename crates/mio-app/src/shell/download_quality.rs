@@ -113,8 +113,6 @@ impl Mio {
         let options = Arc::new(rows);
         let songs = Arc::new(songs);
         window.open_dialog(cx, move |dialog, window, _| {
-            let narrow = window.viewport_size().width <= px(768.);
-            let gutter = (f32::from(window.viewport_size().width) * 0.04).clamp(16., 24.);
             let view = view.clone();
             let options = options.clone();
             let songs = songs.clone();
@@ -122,30 +120,17 @@ impl Mio {
             let cancel = finish.clone();
             let close_choice = finish.clone();
             dialog
-                .w(px(if narrow {
-                    (f32::from(window.viewport_size().width) - 2. * gutter).min(440.)
-                } else {
-                    (f32::from(window.viewport_size().width) - 32.).min(420.)
-                }))
+                .w(px((f32::from(window.viewport_size().width) - 32.).min(420.)))
                 .margin_top((window.viewport_size().height - px(250.)) / 2.)
-                .when(narrow, |dialog| dialog.bottom_offset(px(12.)))
                 .rounded(px(22.))
-                .p(px(if narrow { 16. } else { 28. }))
-                .when(narrow, |dialog| dialog.pt(px(12.)))
+                .p(px(28.))
                 .gap(px(0.))
                 .bg(glass_dialog_bg(colors))
                 .border_color(glass_dialog_border(colors))
-                .overlay_tint(if narrow {
-                    color(colors, "--mobile-scrim")
-                } else {
-                    black().opacity(0.45)
-                })
+                .overlay_tint(black().opacity(0.45))
                 .when(cfg!(target_os = "macos"), |dialog| {
                     dialog
-                        .overlay_filter(
-                            if narrow { 12. } else { 8. },
-                            if narrow { 1.8 } else { 1.4 },
-                        )
+                        .overlay_filter(8., 1.4)
                         .surface_filter(6.56, 1.8, px(22.))
                 })
                 .close_button(false)
@@ -156,81 +141,65 @@ impl Mio {
                     false
                 })
                 .title(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .when(narrow, |header| {
-                            header.child(
+                    div().flex().flex_col().mb(px(10.)).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .h(px(42.))
+                            .child(
                                 div()
-                                    .w(px(38.))
-                                    .h(px(4.))
+                                    .size(px(42.))
                                     .flex_shrink_0()
-                                    .mb(px(12.))
-                                    .mx_auto()
-                                    .rounded_full()
-                                    .bg(rgb(0x787880).opacity(0.36)),
+                                    .rounded(px(13.))
+                                    .border_1()
+                                    .border_color(primary.opacity(0.08))
+                                    .bg(linear_gradient(
+                                        135.,
+                                        linear_color_stop(brand.opacity(0.18), 0.),
+                                        linear_color_stop(rgb(0x8c50ff).opacity(0.12), 1.),
+                                    ))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(brand)
+                                    .child(icon("Download").size(px(20.))),
                             )
-                        })
-                        .mb(px(if narrow { 6. } else { 10. }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .h(px(if narrow { 44. } else { 42. }))
-                                .child(
-                                    div()
-                                        .size(px(if narrow { 38. } else { 42. }))
-                                        .flex_shrink_0()
-                                        .rounded(px(if narrow { 12. } else { 13. }))
-                                        .border_1()
-                                        .border_color(primary.opacity(0.08))
-                                        .bg(linear_gradient(
-                                            135.,
-                                            linear_color_stop(brand.opacity(0.18), 0.),
-                                            linear_color_stop(rgb(0x8c50ff).opacity(0.12), 1.),
-                                        ))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_color(brand)
-                                        .child(icon("Download").size(px(20.))),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .text_size(px(17.))
-                                        .line_height(relative(1.2))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(primary)
-                                        .child(title.clone()),
-                                )
-                                .child(
-                                    gpui_kit::base::Button::new("close-download-quality")
-                                        .accessibility_label(close.clone())
-                                        .size(px(if narrow { 44. } else { 30. }))
-                                        .flex_shrink_0()
-                                        .rounded(px(if narrow { 999. } else { 9. }))
-                                        .border_1()
-                                        .border_color(primary.opacity(0.08))
-                                        .bg(primary.opacity(0.03))
-                                        .text_color(secondary)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .hover(|button| {
-                                            button
-                                                .bg(rgb(0xff5050).opacity(0.15))
-                                                .border_color(rgb(0xff5050).opacity(0.25))
-                                                .text_color(color(colors, "--td-error-color"))
-                                        })
-                                        .child(icon("WindowClose").size(px(13.)))
-                                        .on_click(move |_, window, cx| close_choice(window, cx)),
-                                ),
-                        ),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .text_size(px(17.))
+                                    .line_height(relative(1.2))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(primary)
+                                    .child(title.clone()),
+                            )
+                            .child(
+                                gpui_kit::base::Button::new("close-download-quality")
+                                    .accessibility_label(close.clone())
+                                    .size(px(30.))
+                                    .flex_shrink_0()
+                                    .rounded(px(9.))
+                                    .border_1()
+                                    .border_color(primary.opacity(0.08))
+                                    .bg(primary.opacity(0.03))
+                                    .text_color(secondary)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .hover(|button| {
+                                        button
+                                            .bg(rgb(0xff5050).opacity(0.15))
+                                            .border_color(rgb(0xff5050).opacity(0.25))
+                                            .text_color(color(colors, "--td-error-color"))
+                                    })
+                                    .child(icon("WindowClose").size(px(13.)))
+                                    .on_click(move |_, window, cx| close_choice(window, cx)),
+                            ),
+                    ),
                 )
                 .content({
                     let options = options.clone();

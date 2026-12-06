@@ -671,7 +671,9 @@ impl Render for DesktopLyric {
                         .px(px(16.))
                         .py(px(8.))
                         .rounded(px(20.))
-                        .bg(black().opacity(0.6))
+                        .bg(crate::skin::glass::overlay(mio_tokens::Mode::Dark).opacity(0.82))
+                        .border_1()
+                        .border_color(crate::skin::glass::overlay_border())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .when(!title.trim().is_empty() && title != " - ", |bar| {
                             bar.child(

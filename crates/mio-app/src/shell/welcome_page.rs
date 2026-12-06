@@ -46,7 +46,6 @@ impl Mio {
         if window.is_window_active() {
             window.request_animation_frame();
         }
-        let dark = self.mode == Mode::Dark;
         let brand = color(self.ui_colors(), "--td-brand-color");
         let started = self.welcome_started;
         div()
@@ -55,7 +54,6 @@ impl Mio {
             .relative()
             .rounded(px(20.))
             .overflow_hidden()
-            .bg(if dark { rgb(0x0d0d0d) } else { rgb(0xeef3f0) })
             .child(
                 canvas(
                     |_, _, _| (),

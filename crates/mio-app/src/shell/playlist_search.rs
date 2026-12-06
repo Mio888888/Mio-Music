@@ -196,9 +196,8 @@ impl Mio {
     /// CSS `repeat(auto-fill, minmax(180px, 1fr))` with a 12px gap inside 8px of padding.
     pub(super) fn playlist_search_content(
         &self,
-        narrow: bool,
         width: f32,
-        rem: f32,
+        _rem: f32,
         mode: crate::skin::Colors,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -237,9 +236,13 @@ impl Mio {
                 .justify_center()
                 .child(self.search_message(&self.t("music.search.searchFailed"), error, mode))
                 .child(
-                    Button::new("playlist-search-retry")
-                        .label(self.t("common.retry"))
-                        .on_click(cx.listener(|this, _, _, cx| this.restart_playlist_search(cx))),
+                    div().flex().justify_center().pb(px(24.)).child(
+                        Button::new("playlist-search-retry")
+                            .label(self.t("common.retry"))
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.restart_playlist_search(cx)),
+                            ),
+                    ),
                 )
                 .into_any_element(),
             Remote::Ready(cards) if cards.is_empty() => self
@@ -250,20 +253,14 @@ impl Mio {
                 )
                 .into_any_element(),
             Remote::Ready(cards) => {
-                let gap = 12.;
-                let padding = if narrow { 0. } else { 8. };
-                let page_padding = if narrow {
-                    (width * 0.04).clamp(16., 24.)
-                } else {
-                    20.
-                };
-                let sidebar = if narrow { 0. } else { 15. * rem };
-                let content = (width - sidebar - 2. * page_padding - 2. * padding).max(1.);
-                let columns = if narrow {
-                    2
-                } else {
-                    ((content + gap) / (180. + gap)).floor().max(1.) as u16
-                };
+                let gap = 18.;
+                let padding = 14.;
+                let page_padding = 20.;
+                let panel_padding = 6.;
+                let sidebar = crate::skin::glass::SIDEBAR_WIDTH;
+                let content =
+                    (width - sidebar - 2. * (page_padding + panel_padding + padding)).max(1.);
+                let columns = ((content + gap) / (148. + gap)).floor().max(1.) as u16;
                 let card_width = (content - gap * (columns - 1) as f32) / columns as f32;
                 let mut grid = div()
                     .id("playlist-search-grid")
@@ -337,63 +334,67 @@ impl Mio {
             .min_w_0()
             .flex()
             .flex_col()
-            .overflow_hidden()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(color(mode, "--td-border-level-1-color"))
-            .bg(color(mode, "--td-bg-color-container"))
             .cursor_pointer()
-            .hover(|style| {
-                style
-                    .top(px(-2.))
-                    .border_color(color(mode, "--td-brand-color"))
-            })
+            .hover(|card| card.top(px(-3.)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_online_playlist(selected.clone(), window, cx);
             }))
             .child(
-                div().w_full().h(px(width - 2.)).overflow_hidden().child(
-                    img(cover)
-                        .size_full()
-                        .rounded_t(px(12.))
-                        .object_fit(ObjectFit::Cover)
-                        .with_fallback(|| {
-                            img(ImageSource::from("images/default-cover.png"))
-                                .size_full()
-                                .rounded_t(px(12.))
-                                .object_fit(ObjectFit::Cover)
-                                .into_any_element()
-                        }),
-                ),
-            )
-            .child(
                 div()
-                    .p(px(12.))
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
+                    .relative()
+                    .w(px(width))
+                    .h(px(width))
+                    .rounded(px(18.))
+                    .overflow_hidden()
+                    .shadow(crate::skin::glass::panel_shadow())
+                    .bg(color(mode, "--td-bg-color-secondarycontainer"))
                     .child(
-                        div()
-                            .w_full()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .line_clamp(2)
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .mb(px(6.))
-                            .text_color(color(mode, "--td-text-color-primary"))
-                            .child(card.title.clone()),
+                        img(cover)
+                            .size_full()
+                            .rounded(px(18.))
+                            .object_fit(ObjectFit::Cover)
+                            .with_fallback(|| {
+                                img(ImageSource::from("images/default-cover.png"))
+                                    .size_full()
+                                    .rounded(px(18.))
+                                    .object_fit(ObjectFit::Cover)
+                                    .into_any_element()
+                            }),
                     )
                     .child(
                         div()
-                            .w_full()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .line_clamp(2)
-                            .text_size(px(12.))
-                            .text_color(color(mode, "--td-text-color-secondary"))
-                            .child(description),
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .rounded(px(18.))
+                            .border_1()
+                            .border_color(white().opacity(0.18)),
                     ),
+            )
+            .child(
+                div()
+                    .mt(px(8.))
+                    .px(px(2.))
+                    .w_full()
+                    .min_h(px(36.))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .line_clamp(2)
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(mode, "--td-text-color-primary"))
+                    .child(card.title.clone()),
+            )
+            .child(
+                div()
+                    .mt(px(2.))
+                    .px(px(2.))
+                    .w_full()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(color(mode, "--td-text-color-placeholder"))
+                    .child(description),
             )
     }
 }

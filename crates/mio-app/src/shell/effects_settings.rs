@@ -1,6 +1,7 @@
-//! The sound-effects category of the settings page (`AudioEffectsSection.vue`,
-//! `EqualizerSettings.vue`, `AudioEffectSettings.vue`): the ten-band equalizer with its response
-//! curve and spectrum, presets with import and export, and the surround/balance cards.
+//! The sound page (`AudioEffectsSection.vue`, `EqualizerSettings.vue`,
+//! `AudioEffectSettings.vue`): the ten-band equalizer with its response curve and spectrum,
+//! presets with import and export, and the surround/balance cards. Its other tab, the output
+//! devices, is in `output_settings.rs`.
 //!
 //! As in the original, the surround choice is only stored (the player has no surround stage);
 //! the balance and the equalizer drive the audio chain at once.
@@ -8,8 +9,9 @@ use super::settings_page::Choice;
 use super::*;
 use crate::effects::{self, BandParams, NUM_EQ_BANDS};
 use crate::equalizer::{self, Gains, State};
+use crate::skin::glass;
 use gpui_kit::component::{
-    IndexPath, WindowExt,
+    IndexPath, Sizable, WindowExt,
     input::InputState,
     notification::Notification,
     select::{Select, SelectEvent, SelectState},
@@ -27,6 +29,56 @@ const GRID_FREQS: [f64; 10] = [
     20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000.,
 ];
 const GRID_DB: [i32; 9] = [-24, -18, -12, -6, 0, 6, 12, 18, 24];
+
+/// Content at least this wide puts the band parameters and the effects beside the equalizer.
+const COLUMNS_FROM: f32 = 1000.;
+pub(super) const SIDE_COLUMN: f32 = 288.;
+
+/// A resting pane of glass.
+pub(super) fn pane(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .p(px(14.))
+        .rounded(px(22.))
+        .border_1()
+        .border_color(white().opacity(0.20))
+        .bg(glass::panel_fill(false))
+        .shadow(glass::panel_shadow())
+}
+
+/// A recess within a pane.
+fn well() -> Div {
+    div()
+        .px(px(16.))
+        .py(px(10.))
+        .rounded(px(14.))
+        .border_1()
+        .border_color(white().opacity(0.14))
+        .bg(white().opacity(0.06))
+}
+
+pub(super) fn section_title(text: String) -> Div {
+    div()
+        .text_size(px(16.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .line_height(relative(1.35))
+        .child(text)
+}
+
+/// A fader's name over its level.
+fn fader_caption(name: String, level: String, secondary: Hsla) -> Div {
+    div()
+        .mt(px(8.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .whitespace_nowrap()
+        .child(div().text_size(px(12.)).child(name))
+        .child(div().text_size(px(10.)).text_color(secondary).child(level))
+}
 
 pub(super) use mio_core::audio_effects::AudioEffects;
 use mio_core::audio_effects::SurroundMode;
@@ -58,20 +110,25 @@ pub(super) struct EffectsUi {
     kind_signature: Option<(usize, bool)>,
     spectrum: Vec<f64>,
     shown: Vec<f64>,
+    /// The output devices tab shows instead of the effects.
+    pub(super) output_tab: bool,
 }
 
 fn frequency_to_slider(frequency: f64) -> f32 {
     ((frequency / effects::EQ_FREQ_MIN).log10()
         / (effects::EQ_FREQ_MAX / effects::EQ_FREQ_MIN).log10()) as f32
 }
+/// The slider is logarithmic but the band sits on a whole number of hertz.
 fn slider_to_frequency(value: f32) -> f64 {
-    effects::EQ_FREQ_MIN * (effects::EQ_FREQ_MAX / effects::EQ_FREQ_MIN).powf(f64::from(value))
+    (effects::EQ_FREQ_MIN * (effects::EQ_FREQ_MAX / effects::EQ_FREQ_MIN).powf(f64::from(value)))
+        .round()
 }
 fn format_frequency(frequency: f64) -> String {
     if frequency >= 1000. {
-        format!("{}k", frequency / 1000.)
+        // Kilohertz to two decimals at most: 1234 Hz reads 1.23k.
+        format!("{}k", (frequency / 10.).round() / 100.)
     } else {
-        format!("{frequency}")
+        format!("{}", frequency.round() as i64)
     }
 }
 
@@ -201,6 +258,7 @@ impl EffectsUi {
                 kind_signature: None,
                 spectrum: vec![SILENCE_DB; effects::SPECTRUM_BANDS],
                 shown: vec![SILENCE_DB; effects::SPECTRUM_BANDS],
+                output_tab: false,
             },
             subscriptions,
         )
@@ -621,17 +679,12 @@ impl Mio {
             }
         });
         window.open_dialog(cx, move |dialog, window, _| {
-            let narrow = window.viewport_size().width <= px(768.);
             let width = f32::from(window.viewport_size().width);
             let gutter = (width * 0.04).clamp(16., 24.);
             dialog
-                .w(px((width - 2. * gutter).min(if narrow {
-                    420.
-                } else {
-                    480.
-                })))
+                .w(px((width - 2. * gutter).min(480.)))
                 .margin_top(window.viewport_size().height * 0.2)
-                .rounded(px(if narrow { 22. } else { 6. }))
+                .rounded(px(6.))
                 .p(px(0.))
                 .gap(px(0.))
                 .bg(color(colors, "--td-bg-color-container"))
@@ -739,7 +792,7 @@ impl Mio {
         }
     }
 
-    /// Redraws the spectrum about 30 times a second while the effects category is showing.
+    /// Redraws the spectrum about 30 times a second while the effects page is showing.
     pub(super) fn start_spectrum_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             // ~30 Hz while a spectrum or the comments are showing; otherwise only the
@@ -750,9 +803,9 @@ impl Mio {
                     .timer(std::time::Duration::from_millis(interval))
                     .await;
                 match update_main(&this, cx, |this, _, cx| {
-                    let visible = this.navigation.current() == Page::Appearance
-                        && !this.full_player_open
-                        && this.settings_ui.category == settings_page::Category::Effects;
+                    let visible = this.navigation.current() == Page::Effects
+                        && !this.effects_ui.output_tab
+                        && !this.full_player_open;
                     let player_visible = this.full_player_open && this.audio_visualization;
                     effects::shared().set_unowned_capture(visible || player_visible);
                     if (visible || player_visible) && this.tick_spectrum() {
@@ -763,7 +816,7 @@ impl Mio {
                     }
                     // A device was plugged in or the default output changed.
                     if crate::audio_device::take_changed() {
-                        if visible_playback(this) {
+                        if visible_output(this) {
                             this.scan_audio_devices(cx);
                         } else {
                             this.audio_output.dirty = true;
@@ -817,48 +870,151 @@ impl Mio {
         moving
     }
 
-    pub(super) fn effects_groups(
+    /// The sound page, opened from the rail: effects and output devices as two tabs.
+    pub(super) fn effects_page(
         &mut self,
-        narrow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        self.sync_effects_controls(window, cx);
-        vec![
-            self.setting_group("effects-equalizer", None, narrow)
-                .child(self.equalizer_panel(narrow, cx))
-                .into_any_element(),
-            self.setting_group("effects-audio-effect", None, narrow)
-                .child(self.audio_effect_panel(narrow, cx))
-                .into_any_element(),
-        ]
-    }
-
-    /// A group title drawn like `setting_group`'s, to share its row with the group's controls.
-    fn effects_title(&self, key: &str, narrow: bool) -> Div {
+    ) -> AnyElement {
+        let viewport = window.viewport_size();
+        let columns = f32::from(viewport.width) - glass::SIDEBAR_WIDTH >= COLUMNS_FROM;
+        let output = self.effects_ui.output_tab;
+        let content = if output {
+            if self.audio_output.dirty {
+                self.audio_output.dirty = false;
+                self.scan_audio_devices(cx);
+            }
+            self.sync_audio_controls(window, cx);
+            // Alt+O switches the A/B output devices while they show.
+            if window.focused(cx).is_none() {
+                self.player_focus.focus(window, cx);
+            }
+            self.audio_output_panel(columns, cx)
+        } else {
+            // The devices are listed again the next time their tab opens.
+            self.audio_output.dirty = true;
+            self.effects_content(columns, f32::from(viewport.height), window, cx)
+        };
         div()
-            .text_size(px(if narrow { 16. } else { 18. }))
-            .font_weight(FontWeight::SEMIBOLD)
-            .line_height(relative(1.35))
+            .id("effects-page")
+            .test_support()
+            .when(output, |page| {
+                page.track_focus(&self.player_focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.modifiers.alt && event.keystroke.key == "o" {
+                            this.toggle_audio_ab(window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+            })
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.settings_ui.scrolls[settings_page::Category::Effects.index()])
+            .px(px(28.))
+            .pb(px(12.))
+            .text_size(px(14.))
+            .line_height(relative(1.6))
             .text_color(color(self.ui_colors(), "--td-text-color-primary"))
-            .child(self.t(key))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(self.page_tabs(
+                &self.pills.sound,
+                [
+                    ("sound-tab-effects", "settings.effects.title"),
+                    ("sound-tab-output", "settings.effects.output"),
+                ],
+                output,
+                Self::show_sound_tab,
+                cx,
+            ))
+            .child(content.flex_shrink_0())
+            .into_any_element()
     }
 
-    fn equalizer_panel(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
+    /// Which tab of the sound page shows.
+    fn show_sound_tab(&mut self, output: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.effects_ui.output_tab != output {
+            self.effects_ui.output_tab = output;
+            self.settings_ui.scrolls[settings_page::Category::Effects.index()]
+                .set_offset(point(px(0.), px(0.)));
+        }
+        // So that Alt+O reaches the page.
+        self.player_focus.focus(window, cx);
+    }
+
+    fn effects_content(
+        &mut self,
+        columns: bool,
+        viewport_height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.sync_effects_controls(window, cx);
+        // Beside the side column the plot and the faders fill an 800 point window and take a
+        // little of what a taller one has to spare; in one column the page scrolls anyway.
+        let spare = (viewport_height - 800.).min(120.);
+        let (plot_height, track_height) = if columns {
+            (
+                (228. + spare * 0.55).max(180.),
+                (186. + spare * 0.45).max(145.),
+            )
+        } else {
+            (200., 150.)
+        };
+        let equalizer = self.equalizer_panel(columns, plot_height, track_height, cx);
+        if columns {
+            // Both columns stretch to the taller one, so their feet line up.
+            div()
+                .flex()
+                .items_stretch()
+                .gap(px(14.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(equalizer.flex_1()),
+                )
+                .child(
+                    div()
+                        .w(px(SIDE_COLUMN))
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(
+                            pane("effects-band")
+                                .flex_1()
+                                .child(self.band_params(true, cx)),
+                        )
+                        .child(self.audio_effect_panel(true, cx)),
+                )
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .child(equalizer)
+                .child(self.audio_effect_panel(false, cx))
+        }
+    }
+
+    fn equalizer_panel(
+        &self,
+        columns: bool,
+        plot_height: f32,
+        track_height: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let mode = self.ui_colors();
-        let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
-        let brand = color(mode, "--td-brand-color");
         let enabled = self.eq.enabled;
         let selected = self.effects_ui.selected;
-        let card_bg =
-            crate::skin::mixed_color(mode, "--td-brand-color", 0.05, "--td-bg-color-container");
-        let panel_border =
-            crate::skin::mixed_color(mode, "--td-brand-color", 0.12, "--td-border-level-1-color");
 
-        // The group's title shares its row with the switch and reset button.
-        let title = self.effects_title("settings.effects.equalizer", narrow);
         let switch = Switch::new("eq-enabled")
+            .color(glass::switch_on())
             .accessibility_label(self.t("settings.equalizer.title"))
             .checked(enabled)
             .label(if enabled {
@@ -881,202 +1037,29 @@ impl Mio {
         let reset = Button::new("eq-reset")
             .label(self.t("settings.equalizer.reset"))
             .ghost()
+            .small()
             .on_click(cx.listener(|this, _, window, cx| this.eq_reset(window, cx)));
         let header = div()
             .flex()
-            .flex_wrap()
             .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .mb(px(14.))
-            .child(title)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(switch)
-                    .child(reset),
-            );
-
-        let plot = self.response_plot(narrow);
-
-        // Ten gain sliders.
-        let mut sliders = div()
-            .flex()
-            .justify_between()
-            .h(px(if narrow { 232. } else { 280. }))
-            .py(px(if narrow { 14. } else { 20. }))
-            .gap(px(if narrow { 2. } else { 4. }));
-        for (index, band) in self.eq.gains.bands.iter().enumerate() {
-            let disabled = !enabled || !band.kind.has_gain();
-            let is_selected = selected == Some(index);
-            let slider_height = if narrow { 168. } else { 210. };
-            let hover_bg =
-                crate::skin::mixed_color(mode, "--td-brand-color", 0.08, "--td-bg-color-container");
-            let selected_bg =
-                crate::skin::mixed_color(mode, "--td-brand-color", 0.12, "--td-bg-color-container");
-            let group = div()
-                .id(SharedString::from(format!("eq-band-{index}")))
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .py(px(8.))
-                .px(px(2.))
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(move |g| g.bg(hover_bg))
-                .when(is_selected, move |g| {
-                    g.bg(selected_bg)
-                        .border_1()
-                        .border_color(brand.opacity(0.4))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.effects_ui.selected = Some(index);
-                    this.effects_ui.kind_signature = None;
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .h(px(slider_height))
-                        .flex()
-                        .justify_center()
-                        .child(self.band_slider(index, disabled, brand, cx)),
-                )
-                .child(
-                    div()
-                        .mt(px(10.))
-                        .text_size(px(if narrow { 10. } else { 12. }))
-                        .text_color(secondary)
-                        .child(format_frequency(band.frequency)),
-                )
-                .child(
-                    div()
-                        .mt(px(4.))
-                        .text_size(px(if narrow { 9. } else { 10. }))
-                        .text_color(secondary)
-                        .child(if band.kind.has_gain() {
-                            format!("{:.1}dB", band.gain)
-                        } else {
-                            "--".into()
-                        }),
-                );
-            sliders = sliders.child(group);
-        }
-
-        // The selected band's parameters.
-        let params = selected
-            .and_then(|i| self.eq.gains.bands.get(i).map(|b| (i, b)))
-            .map(|(index, band)| {
-                let row = |label: String, control: AnyElement, value: String| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(14.))
-                        .child(
-                            div()
-                                .w(px(if narrow { 72. } else { 64. }))
-                                .flex_shrink_0()
-                                .text_size(px(12.))
-                                .text_color(secondary)
-                                .child(label),
-                        )
-                        .child(div().flex_1().min_w_0().child(control))
-                        .child(
-                            div()
-                                .w(px(56.))
-                                .flex_shrink_0()
-                                .text_size(px(12.))
-                                .text_color(primary)
-                                .text_align(TextAlign::Right)
-                                .child(value),
-                        )
-                };
-                let divider = || {
-                    div().h(px(1.)).w_full().bg(crate::skin::mixed_color(
-                        mode,
-                        "--td-component-border",
-                        0.6,
-                        "--td-bg-color-container",
-                    ))
-                };
-                let slider = |state: &Entity<SliderState>, pressed: &Rc<Cell<bool>>| {
-                    crate::skin::colored_playback_slider(state, pressed, !enabled, mode, cx, None)
-                        .into_any_element()
-                };
-                div()
-                    .px(px(if narrow { 14. } else { 20. }))
-                    .py(px(if narrow { 14. } else { 16. }))
-                    .rounded(px(10.))
-                    .bg(card_bg)
-                    .border_1()
-                    .border_color(panel_border)
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .pb(px(10.))
-                            .border_b_1()
-                            .border_color(color(mode, "--td-border-level-1-color"))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(primary)
-                                    .child(
-                                        self.t("settings.equalizer.bandParams")
-                                            .replace("{index}", &(index + 1).to_string()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(secondary)
-                                    .child(format_frequency(band.frequency)),
-                            ),
-                    )
-                    .child(row(
-                        self.t("settings.equalizer.frequency"),
-                        slider(
-                            &self.effects_ui.frequency,
-                            &self.effects_ui.frequency_pressed,
-                        ),
-                        format_frequency(band.frequency),
-                    ))
-                    .child(divider())
-                    .child(row(
-                        self.t("settings.equalizer.qFactor"),
-                        slider(&self.effects_ui.q, &self.effects_ui.q_pressed),
-                        format!("{:.2}", band.q),
-                    ))
-                    .child(divider())
-                    .child(row(
-                        self.t("settings.equalizer.filterType"),
-                        Select::new(&self.effects_ui.kind)
-                            .accessibility_label(self.t("settings.equalizer.filterType"))
-                            .disabled(!enabled)
-                            .w_full()
-                            .into_any_element(),
-                        String::new(),
-                    ))
-            });
+            .gap(px(12.))
+            .child(section_title(self.t("settings.effects.equalizer")))
+            .child(switch)
+            .child(div().flex_1())
+            .child(reset);
 
         let user_preset = self.eq.current_preset().is_some_and(|p| !p.is_default);
         let preset_controls = div()
             .flex()
             .items_center()
             .flex_wrap()
-            .gap(px(8.))
+            .gap(px(6.))
             .child(
-                div().w(px(if narrow { 260. } else { 180. })).child(
+                div().w(px(180.)).child(
                     Select::new(&self.effects_ui.preset)
                         .accessibility_label(self.t("settings.equalizer.selectPreset"))
                         .placeholder(self.t("settings.equalizer.selectPreset"))
+                        .small()
                         .w_full(),
                 ),
             )
@@ -1086,6 +1069,7 @@ impl Mio {
                         .label(self.t("settings.equalizer.savePreset"))
                         .primary()
                         .ghost()
+                        .small()
                         .on_click(
                             cx.listener(|this, _, window, cx| this.eq_save_current(window, cx)),
                         ),
@@ -1095,6 +1079,7 @@ impl Mio {
                         .label(self.t("settings.equalizer.deletePreset"))
                         .danger()
                         .ghost()
+                        .small()
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_effects_dialog(DialogKind::Delete, String::new(), window, cx)
                         })),
@@ -1104,12 +1089,13 @@ impl Mio {
             .flex()
             .items_center()
             .flex_wrap()
-            .gap(px(8.))
+            .gap(px(6.))
             .child(
                 Button::new("eq-save-as")
                     .label(self.t("settings.equalizer.saveAsPreset"))
                     .primary()
                     .outline()
+                    .small()
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_effects_dialog(DialogKind::SaveAs, String::new(), window, cx)
                     })),
@@ -1118,95 +1104,260 @@ impl Mio {
                 Button::new("eq-export")
                     .label(self.t("settings.equalizer.exportConfig"))
                     .outline()
+                    .small()
                     .on_click(cx.listener(|this, _, _, cx| this.eq_export(cx))),
             )
             .child(
                 Button::new("eq-import")
                     .label(self.t("settings.equalizer.importConfig"))
                     .outline()
+                    .small()
                     .on_click(cx.listener(|this, _, window, cx| this.eq_import(window, cx))),
             )
             .child(
                 Button::new("eq-vault")
                     .label(self.t("settings.equalizer.downloadPresets"))
                     .outline()
+                    .small()
                     .on_click(|_, _, cx| cx.open_url(PRESET_VAULT_URL)),
             );
-        let controls = div()
+        let toolbar = div()
             .flex()
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap(px(12.))
+            .gap(px(8.))
             .child(preset_controls)
             .child(actions);
 
-        let global = div()
-            .px(px(if narrow { 14. } else { 16. }))
-            .py(px(12.))
-            .rounded(px(8.))
-            .bg(card_bg)
+        // The preamp stands apart from the ten bands it feeds.
+        let preamp = div()
+            .w(px(72.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .py(px(8.))
             .border_1()
-            .border_color(color(mode, "--td-border-level-1-color"))
+            .border_color(transparent_black())
             .child(
                 div()
+                    .h(px(track_height))
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .mb(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(primary)
-                            .child(self.t("settings.equalizer.globalGain")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(secondary)
-                            .child(format!("{:.1}dB", self.eq.gains.global)),
-                    ),
+                    .justify_center()
+                    .child(self.eq_fader(
+                        &self.effects_ui.global,
+                        &self.effects_ui.global_pressed,
+                        !enabled,
+                        cx,
+                    )),
             )
-            .child(crate::skin::colored_playback_slider(
-                &self.effects_ui.global,
-                &self.effects_ui.global_pressed,
-                !enabled,
-                mode,
-                cx,
-                None,
+            .child(fader_caption(
+                self.t("settings.equalizer.globalGainShort"),
+                format!("{:.1}dB", self.eq.gains.global),
+                secondary,
             ));
+        let mut faders = div()
+            .flex()
+            .items_stretch()
+            .gap(px(2.))
+            .child(preamp)
+            .child(
+                div()
+                    .w(px(1.))
+                    .flex_shrink_0()
+                    .my(px(10.))
+                    .mr(px(4.))
+                    .bg(white().opacity(0.18)),
+            );
+        for (index, band) in self.eq.gains.bands.iter().enumerate() {
+            let disabled = !enabled || !band.kind.has_gain();
+            let is_selected = selected == Some(index);
+            faders =
+                faders.child(
+                    div()
+                        .id(SharedString::from(format!("eq-band-{index}")))
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .py(px(8.))
+                        .rounded(px(14.))
+                        .border_1()
+                        .border_color(transparent_black())
+                        .cursor_pointer()
+                        .hover(|g| g.bg(white().opacity(0.07)))
+                        .when(is_selected, |g| {
+                            g.bg(white().opacity(0.14))
+                                .border_color(white().opacity(0.45))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.effects_ui.selected = Some(index);
+                            this.effects_ui.kind_signature = None;
+                            cx.notify();
+                        }))
+                        .child(div().h(px(track_height)).flex().justify_center().child(
+                            self.eq_fader(
+                                &self.effects_ui.bands[index],
+                                &self.effects_ui.band_pressed[index],
+                                disabled,
+                                cx,
+                            ),
+                        ))
+                        .child(fader_caption(
+                            format_frequency(band.frequency),
+                            if band.kind.has_gain() {
+                                format!("{:.1}dB", band.gain)
+                            } else {
+                                "--".into()
+                            },
+                            secondary,
+                        )),
+                );
+        }
 
-        div().text_color(primary).child(header).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(if narrow { 12. } else { 16. }))
-                .child(plot)
-                .child(sliders)
-                .when_some(params, |column, panel| column.child(panel))
-                .child(controls)
-                .child(global),
-        )
+        pane("effects-equalizer")
+            .gap(px(10.))
+            .child(header)
+            .child(toolbar)
+            .child(self.response_plot(plot_height, columns))
+            .child(faders)
+            // Without the side column the selected band's parameters sit under the faders.
+            .when(!columns, |pane| {
+                pane.child(well().child(self.band_params(false, cx)))
+            })
     }
 
-    fn band_slider(
-        &self,
-        index: usize,
-        disabled: bool,
-        brand: Hsla,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// The selected band's frequency, Q and filter type, stacked in the side column or in a
+    /// row under the faders.
+    fn band_params(&self, stacked: bool, cx: &mut Context<Self>) -> Div {
         let mode = self.ui_colors();
-        let state = &self.effects_ui.bands[index];
-        let pressed = &self.effects_ui.band_pressed[index];
+        let secondary = color(mode, "--td-text-color-secondary");
+        let enabled = self.eq.enabled;
+        let band = self
+            .effects_ui
+            .selected
+            .and_then(|i| self.eq.gains.bands.get(i).map(|b| (i, b)));
+        let Some((index, band)) = band else {
+            return div()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(4.))
+                // At least the height of the controls it stands in for, so nothing jumps.
+                .when(stacked, |hint| hint.flex_1().min_h(px(166.)))
+                .when(!stacked, |hint| hint.h(px(48.)))
+                .items_center()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.t("settings.equalizer.bandParamsTitle")),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(secondary)
+                        .child(self.t("settings.equalizer.bandParamsHint")),
+                );
+        };
+        let field = |label: String, value: String, control: AnyElement| {
+            div()
+                .min_w_0()
+                .when(!stacked, |field| field.flex_1())
+                .flex()
+                .flex_col()
+                .justify_between()
+                .h(px(44.))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .gap(px(8.))
+                        .text_size(px(12.))
+                        .child(div().truncate().text_color(secondary).child(label))
+                        .child(div().flex_shrink_0().child(value)),
+                )
+                .child(
+                    div()
+                        .h(px(22.))
+                        .flex()
+                        .items_center()
+                        .px(px(2.))
+                        .child(control),
+                )
+        };
+        let slider = |state: &Entity<SliderState>, pressed: &Rc<Cell<bool>>| {
+            crate::skin::colored_playback_slider(state, pressed, !enabled, mode, cx, None)
+                .into_any_element()
+        };
+        let title = div()
+            .flex()
+            .flex_shrink_0()
+            .gap(px(8.))
+            .items_baseline()
+            .when(!stacked, |title| title.flex_col().gap(px(0.)))
+            .when(stacked, |title| title.justify_between())
+            .child(
+                div().font_weight(FontWeight::SEMIBOLD).child(
+                    self.t("settings.equalizer.bandParams")
+                        .replace("{index}", &(index + 1).to_string()),
+                ),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(secondary)
+                    .child(format!("{}Hz", format_frequency(band.frequency))),
+            );
+        let frequency = slider(
+            &self.effects_ui.frequency,
+            &self.effects_ui.frequency_pressed,
+        );
+        let q = slider(&self.effects_ui.q, &self.effects_ui.q_pressed);
+        let kind = Select::new(&self.effects_ui.kind)
+            .accessibility_label(self.t("settings.equalizer.filterType"))
+            .disabled(!enabled)
+            .small()
+            .w_full()
+            .into_any_element();
+        div()
+            .flex()
+            .when(stacked, |body| {
+                body.flex_col().h(px(166.)).justify_between()
+            })
+            .when(!stacked, |body| body.items_center().gap(px(20.)))
+            .child(title)
+            .child(field(
+                self.t("settings.equalizer.frequency"),
+                format_frequency(band.frequency),
+                frequency,
+            ))
+            .child(field(
+                self.t("settings.equalizer.qFactor"),
+                format!("{:.2}", band.q),
+                q,
+            ))
+            .child(field(
+                self.t("settings.equalizer.filterType"),
+                String::new(),
+                kind,
+            ))
+    }
+
+    /// A vertical gain fader, filled from the 0 dB middle towards its value.
+    fn eq_fader(
+        &self,
+        state: &Entity<SliderState>,
+        pressed: &Rc<Cell<bool>>,
+        disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let percentage = state.read(cx).percentage().end.clamp(0., 1.);
-        let thumb = color(mode, "--td-bg-color-container");
         gpui_kit::base::Slider::new(state)
             .vertical()
             .disabled(disabled)
-            .w(px(16.))
+            .w(px(20.))
             .h_full()
             .relative()
             .flex()
@@ -1218,15 +1369,24 @@ impl Mio {
                     .w(px(4.))
                     .h_full()
                     .rounded(px(2.))
-                    .bg(color(mode, "--td-bg-color-component"))
+                    .bg(white().opacity(0.16))
                     .child(
                         div()
                             .absolute()
-                            .bottom_0()
+                            .left(px(-9.))
+                            .bottom(relative(0.5))
+                            .w(px(22.))
+                            .h(px(1.))
+                            .bg(white().opacity(0.45)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(relative(percentage.min(0.5)))
                             .w_full()
-                            .h(relative(percentage))
+                            .h(relative((percentage - 0.5).abs()))
                             .rounded(px(2.))
-                            .bg(brand),
+                            .bg(white()),
                     )
                     .child(
                         div()
@@ -1236,9 +1396,11 @@ impl Mio {
                             .mb(px(-8.))
                             .size(px(16.))
                             .rounded(px(8.))
-                            .bg(thumb)
-                            .border_2()
-                            .border_color(brand),
+                            .bg(white())
+                            .shadow(vec![
+                                BoxShadow::new(px(0.), px(2.), black().opacity(0.28))
+                                    .blur_radius(px(6.)),
+                            ]),
                     ),
             )
             .child(crate::skin::slider_pointer(
@@ -1250,7 +1412,7 @@ impl Mio {
     }
 
     /// The response curve over the spectrum (`visualizer-container` and its canvas).
-    fn response_plot(&self, narrow: bool) -> impl IntoElement {
+    fn response_plot(&self, height: f32, grows: bool) -> impl IntoElement {
         let mode = self.ui_colors();
         let brand = color(mode, "--td-brand-color");
         let text = color(mode, "--td-text-color-primary");
@@ -1261,20 +1423,15 @@ impl Mio {
         let global = self.eq.gains.global;
         let selected = self.effects_ui.selected;
         let spectrum = self.effects_ui.shown.clone();
-        let height = if narrow { 180. } else { 250. };
         div()
             .w_full()
-            .h(px(height))
-            .rounded(px(12.))
+            .when(grows, |plot| plot.flex_1().min_h(px(height)))
+            .when(!grows, |plot| plot.h(px(height)).flex_shrink_0())
+            .rounded(px(16.))
             .overflow_hidden()
             .border_1()
-            .border_color(crate::skin::mixed_color(
-                mode,
-                "--td-brand-color",
-                0.24,
-                "--td-border-level-1-color",
-            ))
-            .bg(background)
+            .border_color(white().opacity(0.14))
+            .bg(black().opacity(0.10))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -1295,108 +1452,78 @@ impl Mio {
             )
     }
 
-    fn audio_effect_panel(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
+    /// Surround and balance: one above the other in the side column, otherwise side by side.
+    fn audio_effect_panel(&self, stacked: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let mode = self.ui_colors();
         let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
-        let brand = color(mode, "--td-brand-color");
         let effects = self.audio_effects.clone();
-        let card = |id: &'static str| {
-            div()
-                .id(id)
-                .flex_1()
-                .min_w_0()
-                .p(px(if narrow { 14. } else { 16. }))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(color(mode, "--td-component-border"))
-                .bg(color(mode, "--td-bg-color-container"))
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-        };
-        let card_header = |title: String, status: String, switch: AnyElement| {
+        let card_header = |title: String, switch: AnyElement| {
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .pb(px(8.))
-                .border_b_1()
-                .border_color(color(mode, "--td-component-stroke"))
+                .gap(px(8.))
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(16.))
-                                .text_color(primary)
-                                .child(title),
-                        )
-                        .when(narrow, |c| {
-                            c.child(
-                                div()
-                                    .mt(px(4.))
-                                    .text_size(px(12.))
-                                    .text_color(secondary)
-                                    .child(status),
-                            )
-                        }),
+                        .min_w_0()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
                 )
                 .child(switch)
         };
 
+        // One segmented control: a row of four, or two by two where it is narrow.
         let surround_disabled = !effects.surround_enabled;
         let mut modes = div()
+            .relative()
             .flex()
-            .rounded(px(6.))
+            .flex_col()
+            .p(px(3.))
+            .gap(px(3.))
+            .rounded(px(14.))
+            .bg(white().opacity(0.07))
             .border_1()
-            .border_color(color(mode, "--td-component-border"))
-            .bg(color(mode, "--td-bg-color-secondarycontainer"))
-            .overflow_hidden();
-        for (value, key) in SURROUND_MODES {
-            let active = effects.surround_mode == value;
-            modes = modes.child(
-                gpui_kit::base::Button::new(SharedString::from(format!("surround-{key}")))
-                    .accessibility_label(self.t(key))
-                    .flex_1()
-                    .h(px(32.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(14.))
-                    .text_color(if active { primary } else { secondary })
-                    .when(surround_disabled, |b| b.opacity(0.72))
-                    .when(active, |b| {
-                        b.bg(color(mode, "--td-bg-color-component-active"))
-                            .border_1()
-                            .border_color(brand)
-                    })
-                    .child(self.t(key))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.audio_effects.surround_enabled {
-                            this.audio_effects.surround_mode = value;
-                            this.save_audio_effects();
-                            cx.notify();
-                        }
-                    })),
-            );
+            .border_color(white().opacity(0.14))
+            .child(self.pills.effects.slider(11.));
+        for pair in SURROUND_MODES.chunks(if stacked { 2 } else { SURROUND_MODES.len() }) {
+            let mut row = div().flex().gap(px(3.));
+            for &(value, key) in pair {
+                let active = effects.surround_mode == value;
+                row = row.child(
+                    gpui_kit::base::Button::new(SharedString::from(format!("surround-{key}")))
+                        .accessibility_label(self.t(key))
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(11.))
+                        .text_size(px(12.))
+                        .text_color(if active { primary } else { secondary })
+                        .when(surround_disabled, |b| b.opacity(0.55))
+                        .when(active, |b| b.child(self.pills.effects.mark()))
+                        .child(self.t(key))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.audio_effects.surround_enabled {
+                                this.audio_effects.surround_mode = value;
+                                this.save_audio_effects();
+                                cx.notify();
+                            }
+                        })),
+                );
+            }
+            modes = modes.child(row);
         }
-        let surround_status = if effects.surround_enabled {
-            SURROUND_MODES
-                .iter()
-                .find(|(m, _)| *m == effects.surround_mode)
-                .map(|(_, key)| self.t(key))
-                .unwrap_or_default()
-        } else {
-            self.t("settings.equalizer.off")
-        };
-        let surround = card("effect-surround")
+        let surround = pane("effect-surround")
+            .gap(px(8.))
+            .when(!stacked, |card| card.flex_1())
             .child(card_header(
                 self.t("settings.audioEffect.surround"),
-                surround_status,
                 Switch::new("surround-enabled")
+                    .color(glass::switch_on())
                     .accessibility_label(self.t("settings.audioEffect.surround"))
                     .checked(effects.surround_enabled)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -1408,147 +1535,117 @@ impl Mio {
             ))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .text_color(secondary)
-                            .child(self.t("settings.audioEffect.surroundSimulation")),
-                    )
-                    .child(modes),
+                    .text_size(px(12.))
+                    .text_color(secondary)
+                    .child(self.t("settings.audioEffect.surroundSimulation")),
             )
+            .child(modes)
             .child(
                 div()
                     .text_size(px(12.))
+                    .line_height(relative(1.5))
                     .text_color(secondary)
-                    .text_align(TextAlign::Center)
                     .child(self.t("settings.audioEffect.surroundInfo")),
             );
 
-        let percent = format!("{:.0}", (effects.balance * 100.).abs());
-        let balance_text = if effects.balance == 0. {
-            self.t("settings.audioEffect.balanceCenter")
-        } else if effects.balance < 0. {
-            self.t("settings.audioEffect.balanceLeft")
-                .replace("{percent}", &percent)
-        } else {
-            self.t("settings.audioEffect.balanceRight")
-                .replace("{percent}", &percent)
-        };
+        // The side the sound leans to is lit.
         let badge = |text: &'static str, active: bool| {
             div()
-                .size(px(32.))
-                .rounded(px(16.))
+                .size(px(28.))
+                .flex_shrink_0()
+                .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.))
+                .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .bg(color(mode, "--td-bg-color-container"))
                 .border_1()
-                .border_color(if active {
-                    brand
-                } else {
-                    color(mode, "--td-component-border")
-                })
-                .text_color(if active { brand } else { secondary })
-                .opacity(if active { 1. } else { 0.4 })
+                .border_color(white().opacity(if active { 0.62 } else { 0.20 }))
+                .bg(white().opacity(if active { 0.20 } else { 0.05 }))
+                .opacity(if active { 1. } else { 0.45 })
                 .child(text)
         };
         let balance_enabled = effects.balance_enabled;
-        let balance = card("effect-balance")
-            .child(card_header(
-                self.t("settings.audioEffect.balance"),
-                if balance_enabled {
-                    balance_text
-                } else {
-                    self.t("settings.equalizer.off")
-                },
-                Switch::new("balance-enabled")
-                    .accessibility_label(self.t("settings.audioEffect.balance"))
-                    .checked(balance_enabled)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.audio_effects.balance_enabled = *checked;
-                        this.apply_audio_effects();
-                        this.save_audio_effects();
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_size(px(12.))
-                            .text_color(secondary)
-                            .child("Left")
-                            .child("Right"),
-                    )
-                    .child(crate::skin::colored_playback_slider(
-                        &self.effects_ui.balance,
-                        &self.effects_ui.balance_pressed,
-                        !balance_enabled,
-                        mode,
-                        cx,
-                        None,
-                    )),
-            )
-            .child(
-                div()
-                    .mt(px(10.))
-                    .flex()
-                    .justify_around()
-                    .items_center()
-                    .px(px(16.))
-                    .py(px(12.))
-                    .rounded(px(8.))
-                    .bg(color(mode, "--td-bg-color-secondarycontainer"))
-                    .child(badge("L", effects.balance <= 0.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(mode, "--td-text-color-placeholder"))
-                            .child("Center"),
-                    )
-                    .child(badge("R", effects.balance >= 0.)),
-            )
-            .child(
-                div().flex().justify_center().child(
-                    Button::new("balance-center")
-                        .label(self.t("settings.audioEffect.centerCalibration"))
-                        .outline()
-                        .disabled(!balance_enabled)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.audio_effects.balance = 0.;
+        let balance =
+            pane("effect-balance")
+                .gap(px(8.))
+                .when(!stacked, |card| card.flex_1())
+                .child(card_header(
+                    self.t("settings.audioEffect.balance"),
+                    Switch::new("balance-enabled")
+                        .color(glass::switch_on())
+                        .accessibility_label(self.t("settings.audioEffect.balance"))
+                        .checked(balance_enabled)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.audio_effects.balance_enabled = *checked;
                             this.apply_audio_effects();
                             this.save_audio_effects();
                             cx.notify();
-                        })),
-                ),
-            );
+                        }))
+                        .into_any_element(),
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(badge("L", effects.balance <= 0.))
+                        .child(div().flex_1().min_w_0().child(
+                            crate::skin::colored_playback_slider(
+                                &self.effects_ui.balance,
+                                &self.effects_ui.balance_pressed,
+                                !balance_enabled,
+                                mode,
+                                cx,
+                                None,
+                            ),
+                        ))
+                        .child(badge("R", effects.balance >= 0.)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_size(px(12.))
+                        .text_color(secondary)
+                        .child("Left")
+                        .child("Center")
+                        .child("Right"),
+                )
+                .child(
+                    div().flex().justify_center().child(
+                        Button::new("balance-center")
+                            .label(self.t("settings.audioEffect.centerCalibration"))
+                            .outline()
+                            .small()
+                            .disabled(!balance_enabled)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.audio_effects.balance = 0.;
+                                this.apply_audio_effects();
+                                this.save_audio_effects();
+                                cx.notify();
+                            })),
+                    ),
+                );
 
         div()
-            .text_color(primary)
+            .id("effects-audio-effect")
+            .flex()
+            .flex_col()
+            .gap(px(8.))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(px(8.))
-                    .mb(px(14.))
-                    .child(self.effects_title("settings.effects.audioEffect", narrow))
+                    .px(px(4.))
+                    .child(section_title(self.t("settings.effects.audioEffect")))
                     .child(
                         Button::new("effects-reset-all")
                             .label(self.t("settings.audioEffect.resetAll"))
                             .ghost()
+                            .small()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.audio_effects = AudioEffects::default();
                                 this.apply_audio_effects();
@@ -1560,9 +1657,8 @@ impl Mio {
             .child(
                 div()
                     .flex()
-                    .gap(px(16.))
-                    .max_w(px(900.))
-                    .when(narrow, |grid| grid.flex_col().max_w_full())
+                    .gap(px(12.))
+                    .when(stacked, |cards| cards.flex_col())
                     .child(surround)
                     .child(balance),
             )
@@ -1632,7 +1728,7 @@ fn paint_response(
 
     let grid = text.opacity(0.055);
     let sub_grid = text.opacity(0.035);
-    let label_color = text.opacity(0.38);
+    let label_color = text.opacity(0.55);
     let label = |window: &mut Window, cx: &mut App, value: String, x: f32, y: f32, center: bool| {
         let run = TextRun {
             len: value.len(),
@@ -1667,7 +1763,7 @@ fn paint_response(
             window,
             cx,
             format_frequency(frequency),
-            x,
+            x.max(plot_left + 18.),
             height - 7.,
             true,
         );
@@ -1904,8 +2000,8 @@ impl Render for EffectsDialog {
     }
 }
 
-fn visible_playback(this: &Mio) -> bool {
-    this.navigation.current() == Page::Appearance
+fn visible_output(this: &Mio) -> bool {
+    this.navigation.current() == Page::Effects
+        && this.effects_ui.output_tab
         && !this.full_player_open
-        && this.settings_ui.category == settings_page::Category::Playlist
 }

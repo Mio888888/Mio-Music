@@ -309,7 +309,8 @@ fn legacy_language() -> Option<String> {
 pub struct AppSettings {
     #[serde(deserialize_with = "crate::visuals::deserialize_mode")]
     pub mobile_visual_mode: crate::visuals::Mode,
-    /// `userInfo.topBarStyle`: traffic-light window buttons instead of the Windows ones.
+    /// `userInfo.topBarStyle`. The desktop app always draws traffic lights now; the field
+    /// stays so that older preference files and backups keep loading unchanged.
     pub traffic_light: bool,
     pub cover_dynamic_theme: bool,
     /// `lyricFontFamily`: a comma separated list; `lyricfont` is the bundled font.

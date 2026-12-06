@@ -56,7 +56,9 @@ impl SongView {
         window: &mut Window,
         cx: &mut Context<Mio>,
     ) -> (Self, [Subscription; 3]) {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("请输入"));
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(i18n::text(english, "common.searchPlaylist"))
+        });
         let download_search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(i18n::text(english, "download.searchTask"))
         });
@@ -129,6 +131,16 @@ impl SongView {
             ],
         )
     }
+}
+
+/// The glass pane a detail page lays its songs on.
+pub(super) fn song_panel(content: Div) -> Div {
+    content
+        .rounded(px(20.))
+        .px(px(6.))
+        .pb(px(6.))
+        .bg(crate::skin::glass::panel_fill(false))
+        .shadow(crate::skin::glass::panel_shadow())
 }
 
 impl Mio {
@@ -237,16 +249,11 @@ impl Mio {
 
     pub(super) fn song_list(
         &self,
-        narrow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mode = self.ui_colors();
-        let rem = if narrow {
-            16.
-        } else {
-            f32::from(window.rem_size())
-        };
+        let rem = f32::from(window.rem_size());
         let album = self.navigation.current().is_song_detail();
         let state = if album {
             &self.album_songs
@@ -261,9 +268,9 @@ impl Mio {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .when(!narrow, |page| page.p(px(20.)));
+            .p(px(20.));
         if album {
-            page = page.child(self.album_header(narrow, compact, rem, window, cx));
+            page = page.child(self.album_header(compact, rem, window, cx));
         } else {
             page = page.child(
                 div()
@@ -281,7 +288,10 @@ impl Mio {
             .flex_col()
             .overflow_hidden()
             .bg(color(mode, "--song-list-content-bg"))
-            .when(!narrow, |content| content.rounded(px(12.)));
+            .rounded(px(12.));
+        if album {
+            content = song_panel(content);
+        }
         if matches!(state, Remote::Loading | Remote::Idle) {
             content = content.child(
                 div()
@@ -301,9 +311,9 @@ impl Mio {
             );
         } else {
             content = content.child(if self.song_view.multi {
-                self.batch_song_columns(narrow, cx)
+                self.batch_song_columns(cx)
             } else {
-                self.song_columns(narrow, cx).into_any_element()
+                self.song_columns(cx).into_any_element()
             });
             if let Remote::Failed(error) = state {
                 content = content.child(
@@ -359,7 +369,7 @@ impl Mio {
                         songs.len(),
                         cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                             range
-                                .map(|index| this.song_row(&rows[index], index, narrow, cx))
+                                .map(|index| this.song_row(&rows[index], index, cx))
                                 .collect::<Vec<_>>()
                         }),
                     )
@@ -378,7 +388,6 @@ impl Mio {
 
     pub(super) fn album_header(
         &self,
-        narrow: bool,
         compact: bool,
         rem: f32,
         window: &mut Window,
@@ -447,9 +456,22 @@ impl Mio {
             .map(|header| header.title.clone())
             .or_else(|| album.map(|a| a.name.clone()))
             .unwrap_or_else(|| self.t("music.list.title"));
+        // A chart names its source in a badge, so it needs no "By source" stand-in.
+        let chart = online_header
+            .filter(|header| header.is_chart())
+            .map(|header| {
+                [
+                    if self.english { "Chart" } else { "排行榜" }.to_owned(),
+                    mio_music_sdk::provider(&header.source)
+                        .map(|provider| provider.name().to_owned())
+                        .unwrap_or_else(|| header.source.clone()),
+                ]
+            });
         let desc = online_header
             .map(|header| {
-                if header.description.is_empty() {
+                if chart.is_some() {
+                    header.description.clone()
+                } else if header.description.is_empty() {
                     format!("By {}", header.source)
                 } else {
                     header.description.clone()
@@ -467,72 +489,79 @@ impl Mio {
                     "By subsonic".into()
                 }
             });
-        let medium = !narrow && window.viewport_size().width <= px(1120.);
-        let side = if narrow {
-            if compact { 52. } else { 112. }
-        } else if medium {
-            160.
+        // A tall card at rest; one slim row once the list has been scrolled.
+        let side = if compact {
+            56.
+        } else if window.viewport_size().width <= px(1120.) {
+            132.
         } else {
-            192.
+            176.
         };
+        let count = self
+            .t("common.songCount")
+            .replace("{count}", &total.to_string());
         let information = div()
             .min_w_0()
-            .flex_1()
             .flex()
             .flex_col()
+            .gap(px(if compact { 2. } else { 6. }))
             .child(
                 div()
                     .w_full()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .when(narrow, |title| {
-                        title
-                            .whitespace_normal()
-                            .line_clamp(if compact { 1 } else { 2 })
-                    })
-                    .text_size(px(if narrow {
-                        if compact {
-                            rem
-                        } else {
-                            (f32::from(window.viewport_size().width) * 0.055)
-                                .clamp(1.2 * rem, 1.55 * rem)
-                        }
-                    } else if compact {
-                        25.
-                    } else {
-                        34.
-                    }))
-                    .line_height(relative(if narrow { 1.12 } else { 1. }))
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .mb(px(if narrow { 0.35 * rem } else { 0.5 * rem }))
+                    .truncate()
+                    .text_size(px(if compact { 17. } else { 30. }))
+                    .line_height(relative(1.3))
+                    .font_weight(FontWeight::BOLD)
                     .child(title),
             )
-            .when(!compact, |info| {
+            .when(!compact && !desc.is_empty(), |info| {
                 info.child(
                     div()
                         .w_full()
                         .overflow_hidden()
                         .text_ellipsis()
-                        .line_clamp(if narrow { 1 } else { 2 })
-                        .text_size(px(if narrow { 0.8 * rem } else { rem }))
-                        .line_height(relative(if narrow { 1.35 } else { 1.5 }))
-                        .mb(px(if narrow { 0.25 * rem } else { 0.5 * rem }))
+                        .line_clamp(2)
+                        .text_size(px(13.))
+                        .line_height(relative(1.5))
                         .text_color(color(mode, "--td-text-color-secondary"))
                         .child(desc),
                 )
             })
-            .when(!compact || narrow, |info| {
-                info.child(
-                    div()
-                        .text_size(px(if narrow { 12. } else { 0.875 * rem }))
-                        .pt(px(if narrow { 0. } else { 5. }))
-                        .text_color(color(mode, "--td-text-color-placeholder"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .when_some(chart.filter(|_| !compact), |row, [kind, source]| {
+                        let badge = |label: String| {
+                            div()
+                                .px(px(10.))
+                                .h(px(22.))
+                                .flex()
+                                .items_center()
+                                .rounded_full()
+                                .child(label)
+                        };
+                        row.child(
+                            badge(kind)
+                                .bg(rgb(0xffd166))
+                                .text_color(rgb(0x232a31))
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
                         .child(
-                            self.t("common.songCount")
-                                .replace("{count}", &total.to_string()),
-                        ),
-                )
-            });
+                            badge(source)
+                                .bg(white().opacity(0.12))
+                                .text_color(color(mode, "--td-text-color-secondary")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_color(color(mode, "--td-text-color-placeholder"))
+                            .child(count),
+                    ),
+            );
         let local = self.navigation.current() == Page::Playlist;
         let opacity = gpui_kit::base::motion::transition(
             ("playlist-cover-edit", "opacity"),
@@ -546,7 +575,7 @@ impl Mio {
             window,
             cx,
         );
-        let corners = Corners::all(px(if narrow { 12. } else { 0.5 * rem }));
+        let corners = Corners::all(px(if compact { 12. } else { 18. }));
         let zoom = 1. + 0.05 * opacity;
         let image = img(cover)
             .id("detail-cover-image")
@@ -571,6 +600,11 @@ impl Mio {
             .relative()
             .overflow_hidden()
             .rounded(corners.top_left)
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(12.), black().opacity(0.32))
+                    .blur_radius(px(28.))
+                    .spread_radius(px(-8.)),
+            ])
             .child(image)
             .when(local, |cover| {
                 cover.child(
@@ -587,15 +621,22 @@ impl Mio {
                         .justify_center()
                         .p(px(8.))
                         .text_color(white())
-                        .child(icon("Playlist-Edit-Cover").size(px(24.)).mb(px(4.)))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .line_height(relative(1.2))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_center()
-                                .child(self.t("music.list.editCover")),
-                        ),
+                        .child(icon("Playlist-Edit-Cover").size(px(if compact {
+                            18.
+                        } else {
+                            24.
+                        })))
+                        .when(!compact, |overlay| {
+                            overlay.child(
+                                div()
+                                    .mt(px(4.))
+                                    .text_size(px(12.))
+                                    .line_height(relative(1.2))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_center()
+                                    .child(self.t("music.list.editCover")),
+                            )
+                        }),
                 )
             });
         let cover = if local {
@@ -617,18 +658,12 @@ impl Mio {
         let play = Button::new("album-play-all")
             .primary()
             .accessibility_label(self.t("common.playAll"))
-            .when(!narrow || !compact, |button| {
-                button.label(self.t("common.playAll"))
-            })
+            .label(self.t("common.playAll"))
             .icon(glyph("bofang"))
             .disabled(!available)
-            .h(px(if narrow { 44. } else { 36. }))
-            .rounded(px(if narrow { 999. } else { 8. }))
-            .min_w(px(if narrow { 0. } else { 120. }))
-            .when(narrow && !compact, |button| button.flex_1())
-            .when(narrow && compact, |button| {
-                button.w(px(44.)).flex_shrink_0()
-            })
+            .h(px(36.))
+            .rounded(px(999.))
+            .min_w(px(108.))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if online {
                     this.confirm_online_playlist_play(false, window, cx)
@@ -647,18 +682,12 @@ impl Mio {
             )
             .border_color(color(mode, "--td-component-border"))
             .accessibility_label(self.t("common.shufflePlay"))
-            .when(!narrow || !compact, |button| {
-                button.label(self.t("common.shufflePlay"))
-            })
+            .label(self.t("common.shufflePlay"))
             .icon(icon("Shuffle"))
             .disabled(!available)
-            .h(px(if narrow { 44. } else { 36. }))
-            .rounded(px(if narrow { 999. } else { 8. }))
-            .min_w(px(if narrow { 0. } else { 120. }))
-            .when(narrow && !compact, |button| button.flex_1())
-            .when(narrow && compact, |button| {
-                button.w(px(44.)).flex_shrink_0()
-            })
+            .h(px(36.))
+            .rounded(px(999.))
+            .min_w(px(108.))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if online {
                     this.confirm_online_playlist_play(true, window, cx)
@@ -670,17 +699,17 @@ impl Mio {
             Input::new(&self.song_view.filter)
                 .cleanable(true)
                 .aria_label(self.t("common.searchPlaylist")),
-            px(if narrow { 44. } else { 36. }),
+            px(36.),
         )
         .rounded(px(999.))
         .prefix(icon("Search").size(px(16.)))
-        .bg(color(mode, "--td-bg-color-container").opacity(if narrow { 0.88 } else { 0.84 }))
+        .bg(color(mode, "--td-bg-color-container").opacity(0.84))
         .w_full()
         .text_size(px(0.875 * rem));
         let search = div()
             .relative()
             .min_w_0()
-            .h(px(if narrow { 44. } else { 36. }))
+            .h(px(36.))
             .when(cfg!(target_os = "macos"), |search| {
                 search.child(
                     canvas(
@@ -715,8 +744,8 @@ impl Mio {
                 } else {
                     "更多操作"
                 })
-                .size(px(if narrow { 44. } else { 36. }))
-                .rounded(px(if narrow { 999. } else { 8. }))
+                .size(px(36.))
+                .rounded(px(999.))
                 .flex_shrink_0()
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     if online {
@@ -726,167 +755,85 @@ impl Mio {
                     }
                 }))
         };
-        let primary_actions = div()
-            .flex()
-            .justify_end()
-            .items_center()
-            .gap(px(if narrow { 8. } else { 0.75 * rem }))
-            .child(play)
-            .child(shuffle)
-            .when(!narrow || compact, |row| row.child(more()));
         let actions = div()
             .flex()
-            .flex_col()
-            .gap(px(if narrow { 8. } else { 0.75 * rem }))
-            .child(primary_actions)
-            .when(!narrow || !compact, |actions| {
-                actions.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .when(narrow, |row| row.child(more()))
-                        .when(!narrow, |row| row.justify_end())
-                        .child(
-                            div()
-                                .min_w_0()
-                                .when(narrow, |field| field.flex_1())
-                                .when(!narrow, |field| field.w(px(260.)))
-                                .child(search),
-                        ),
-                )
-            });
-        let corners = if narrow && compact {
-            Corners::all(px(14.))
-        } else if narrow {
-            Corners {
-                top_left: px(0.),
-                top_right: px(0.),
-                bottom_left: px(20.),
-                bottom_right: px(20.),
-            }
-        } else {
-            Corners::all(px(0.75 * rem))
-        };
-        let container = color(mode, "--td-bg-color-container");
+            .items_center()
+            .flex_shrink_0()
+            .gap(px(10.))
+            .child(play)
+            .child(shuffle)
+            .child(more());
+        let search = search
+            .w(px(if compact { 200. } else { 240. }))
+            .flex_shrink(1.);
+        let radius = px(if compact { 20. } else { 24. });
         let header = div()
             .relative()
             .flex_shrink_0()
             .min_w_0()
             .overflow_hidden()
-            .bg(container)
-            .mb(px(if narrow { 10. } else { 20. }))
-            .rounded(px(if narrow && compact {
-                14.
-            } else if narrow {
-                0.
-            } else {
-                0.75 * rem
-            }))
-            .when(narrow && !compact, |header| header.rounded_b(px(20.)))
-            .p(px(if narrow {
-                if compact { 8. } else { 12. }
-            } else {
-                if compact { rem } else { 1.5 * rem }
-            }))
-            .when(narrow, |header| {
-                header
-                    .pt(px(if compact { 8. } else { 12. }))
-                    .when(compact, |header| header.pl(px(62.)))
-            })
-            .shadow(vec![if narrow {
-                BoxShadow::new(
-                    px(0.),
-                    px(if compact { 10. } else { 14. }),
-                    rgb(0x0f172a).opacity(0.12).into(),
-                )
-                .blur_radius(px(if compact { 24. } else { 34. }))
-            } else {
-                BoxShadow::new(px(0.), px(2.), black().opacity(0.08)).blur_radius(px(8.))
-            }])
-            .when(narrow && cfg!(target_os = "macos"), |header| {
-                header.bg(transparent_black()).child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            #[cfg(target_os = "macos")]
-                            window.paint_backdrop(bounds, corners, 14., 1.8);
-                            window.paint_quad(fill(bounds, container).corner_radii(corners));
-                        },
-                    )
-                    .absolute()
-                    .inset_0()
-                    .size_full(),
-                )
-            })
+            .bg(crate::skin::glass::panel_fill(false))
+            .shadow(crate::skin::glass::panel_shadow())
+            .mb(px(14.))
+            .rounded(radius)
+            .p(px(if compact { 12. } else { 18. }))
+            .flex()
+            .items_center()
+            .gap(px(if compact { 14. } else { 20. }))
             .child(album_backdrop::Layer {
                 state: self.song_view.backdrop.clone(),
                 cover: cover_image,
                 frame: cover_frame,
-                narrow,
                 dark: self.mode == Mode::Dark
                     || matches!(
                         window.appearance(),
                         WindowAppearance::Dark | WindowAppearance::VibrantDark
                     ),
-                corners,
-            });
-        if narrow && compact {
+                corners: Corners::all(radius),
+            })
+            // Settles the artwork's colour into the blue glass of the page.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .bg(rgba(0x1c293a52)),
+            )
+            .child(cover);
+        if compact {
             header
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(cover)
-                .child(information)
+                .child(information.flex_1())
                 .child(actions)
+                .child(search)
                 .into_any_element()
-        } else if narrow {
+        } else {
             header
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(cover)
-                        .child(information),
-                )
-                .child(actions)
-                .into_any_element()
-        } else if medium {
-            header
-                .min_h(px(if compact { 120. } else { 220. }))
-                .flex()
-                .items_center()
-                .gap(px(rem * 1.5))
-                .child(cover)
                 .child(
                     div()
                         .min_w_0()
                         .flex_1()
+                        .min_h(px(side))
                         .flex()
                         .flex_col()
-                        .gap(px(rem))
+                        .justify_between()
+                        .gap(px(10.))
                         .child(information)
-                        .child(actions),
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .min_w_0()
+                                .gap(px(12.))
+                                .child(actions)
+                                .child(search),
+                        ),
                 )
-                .into_any_element()
-        } else {
-            header
-                .h(px(if compact { 120. } else { 240. }))
-                .flex()
-                .items_center()
-                .gap(px(rem * 1.5))
-                .child(cover)
-                .child(information)
-                .child(actions.w(px(420.)).min_w(px(240.)))
                 .into_any_element()
         }
     }
 
-    fn song_checkbox(
+    pub(super) fn song_checkbox(
         &self,
         id: impl Into<ElementId>,
         label: String,
@@ -929,7 +876,7 @@ impl Mio {
             )
     }
 
-    fn batch_song_columns(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn batch_song_columns(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.ui_colors();
         let songs = self.filtered_songs(cx);
         let selected: Vec<_> = songs
@@ -949,11 +896,11 @@ impl Mio {
             .flex()
             .items_center()
             .min_w_0()
-            .gap(px(if narrow { 6. } else { 8. }))
+            .gap(px(8.))
             .child(
                 self.song_checkbox("select-all-songs", self.t("music.songList.selectAll"), all)
                     .child(self.t("music.songList.selectAll"))
-                    .pl(px(if narrow { 4. } else { 15. }))
+                    .pl(px(15.))
                     .text_size(px(12.))
                     .on_change({
                         let activate = cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -983,8 +930,8 @@ impl Mio {
                 )
                 .icon(glyph("bofang").size(px(14.)))
                 .disabled(!playable)
-                .size(px(if narrow { 44. } else { 32. }))
-                .rounded(px(if narrow { 999. } else { 8. }))
+                .size(px(32.))
+                .rounded(px(8.))
                 .bg(color(colors, "--td-brand-color"))
                 .text_color(color(colors, "--td-text-color-anti"))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1028,8 +975,8 @@ impl Mio {
                     )
                     .label(self.t("music.songList.batchDownload"))
                     .disabled(true)
-                    .h(px(if narrow { 44. } else { 32. }))
-                    .rounded(px(if narrow { 999. } else { 8. }))
+                    .h(px(32.))
+                    .rounded(px(8.))
                     .px(px(12.))
                     .text_size(px(12.)),
             );
@@ -1037,7 +984,7 @@ impl Mio {
             .flex()
             .items_center()
             .min_w_0()
-            .gap(px(if narrow { 6. } else { 8. }))
+            .gap(px(8.))
             .child(div().text_size(px(12.)).child(count))
             .when(self.navigation.current() == Page::Playlist, |row| {
                 let disabled = self.song_view.selected.is_empty()
@@ -1055,12 +1002,12 @@ impl Mio {
                     gpui_kit::base::Button::new("remove-selected-songs")
                         .accessibility_label(self.t("music.songList.removeFromPlaylist"))
                         .disabled(disabled)
-                        .w(px(if narrow { 44. } else { 40. }))
-                        .h(px(if narrow { 44. } else { 32. }))
+                        .w(px(40.))
+                        .h(px(32.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(if narrow { 999. } else { 8. }))
+                        .rounded(px(8.))
                         .border_1()
                         .border_color(error)
                         .text_color(error)
@@ -1092,9 +1039,9 @@ impl Mio {
                     )
                     .border_1()
                     .border_color(color(colors, "--td-border-level-2-color"))
-                    .rounded(px(if narrow { 999. } else { 8. }))
+                    .rounded(px(8.))
                     .label(self.t("music.songList.done"))
-                    .h(px(if narrow { 44. } else { 32. }))
+                    .h(px(32.))
                     .px(px(12.))
                     .text_size(px(12.))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1105,9 +1052,8 @@ impl Mio {
         div()
             .w_full()
             .flex_shrink_0()
-            .min_h(px(if narrow { 56. } else { 48. }))
-            .px(px(if narrow { 4. } else { 10. }))
-            .when(narrow, |row| row.py(px(6.)))
+            .min_h(px(48.))
+            .px(px(10.))
             .flex()
             .items_center()
             .justify_between()
@@ -1125,7 +1071,6 @@ impl Mio {
     fn sortable_song_header(
         &self,
         column: song_sort::Column,
-        narrow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use song_sort::{Column, Sort};
@@ -1135,11 +1080,8 @@ impl Mio {
             Column::Duration => ("sort-song-duration", "music.songList.duration"),
         };
         let title = self.t(key);
-        let show_title = !(narrow && column == Column::Duration);
         if self.navigation.current() != Page::Playlist {
-            return div()
-                .when(show_title, |cell| cell.child(title))
-                .into_any_element();
+            return div().child(title).into_any_element();
         }
         let colors = self.ui_colors();
         let active = self.song_view.sort.column() == Some(column);
@@ -1166,7 +1108,7 @@ impl Mio {
             })
             .w_full()
             .min_w_0()
-            .h(px(if narrow { 44. } else { 40. }))
+            .h(px(40.))
             .flex()
             .items_center()
             .when(column == Column::Duration, |cell| cell.justify_center())
@@ -1177,7 +1119,7 @@ impl Mio {
             .line_height(px(18.))
             .text_color(color(colors, "--song-list-header-text"))
             .hover(|cell| cell.text_color(color(colors, "--song-list-title-hover")))
-            .when(show_title, |cell| cell.child(title))
+            .child(title)
             .when(show_hint, |cell| {
                 cell.child(
                     div()
@@ -1214,57 +1156,66 @@ impl Mio {
             .into_any_element()
     }
 
-    fn song_columns(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The album column of a song table: a share of the table on a detail page, so the
+    /// titles and albums stay within reach of each other.
+    pub(super) fn album_column(&self, fixed: f32) -> Length {
+        let page = self.navigation.current();
+        if page.is_song_detail()
+            || matches!(page, Page::OnlinePlaylist | Page::Singer | Page::Search)
+        {
+            relative(0.32).into()
+        } else {
+            px(fixed).into()
+        }
+    }
+
+    fn song_columns(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.ui_colors();
+        // Inside the detail page's pane the heading needs no strip of its own.
+        let panel = self.navigation.current().is_song_detail();
         div()
             .w_full()
             .flex_shrink_0()
-            .h(px(if narrow { 44. } else { 40. }))
-            .px(px(if narrow { 4. } else { 10. }))
+            .h(px(40.))
+            .px(px(10.))
             .flex()
             .items_center()
             .overflow_hidden()
-            .bg(color(mode, "--song-list-header-bg"))
+            .when(!panel, |header| {
+                header.bg(color(mode, "--song-list-header-bg"))
+            })
             .border_b_1()
             .border_color(color(mode, "--song-list-header-border"))
             .text_size(px(12.))
             .text_color(color(mode, "--song-list-header-text"))
-            .child(
-                div()
-                    .w(px(if narrow { 44. } else { 50. }))
-                    .flex_shrink_0()
-                    .text_center()
-                    .child("#"),
-            )
+            .child(div().w(px(50.)).flex_shrink_0().text_center().child("#"))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .pl(px(if narrow { 4. } else { 10. }))
-                    .child(self.sortable_song_header(song_sort::Column::Title, narrow, cx)),
+                    .pl(px(10.))
+                    .child(self.sortable_song_header(song_sort::Column::Title, cx)),
             )
-            .when(!narrow, |row| {
-                row.child(
-                    div()
-                        .w(px(200.))
-                        .flex_shrink_0()
-                        .px(px(10.))
-                        .child(self.sortable_song_header(song_sort::Column::Album, narrow, cx)),
-                )
-            })
             .child(
                 div()
-                    .w(px(if narrow { 44. } else { 60. }))
+                    .w(self.album_column(200.))
+                    .flex_shrink_0()
+                    .px(px(10.))
+                    .child(self.sortable_song_header(song_sort::Column::Album, cx)),
+            )
+            .child(
+                div()
+                    .w(px(60.))
                     .flex_shrink_0()
                     .text_center()
                     .child(self.t("music.songList.liked")),
             )
             .child(
                 div()
-                    .w(px(if narrow { 52. } else { 80. }))
+                    .w(px(80.))
                     .flex_shrink_0()
                     .text_center()
-                    .child(self.sortable_song_header(song_sort::Column::Duration, narrow, cx)),
+                    .child(self.sortable_song_header(song_sort::Column::Duration, cx)),
             )
     }
 
@@ -1337,14 +1288,14 @@ impl Mio {
     pub(super) fn song_row_thumbnail(&self, song: &Song) -> AnyElement {
         img(self.song_row_cover(song))
             .size(px(40.))
-            .rounded(px(4.))
+            .rounded(px(10.))
             .object_fit(ObjectFit::Cover)
             .flex_shrink_0()
             .mr(px(8.))
             .with_fallback(|| {
                 img("images/default-cover.png")
                     .size(px(40.))
-                    .rounded(px(4.))
+                    .rounded(px(10.))
                     .object_fit(ObjectFit::Cover)
                     .into_any_element()
             })
@@ -1383,13 +1334,7 @@ impl Mio {
             .unwrap_or_else(|| ImageSource::from("images/default-cover.png"))
     }
 
-    fn song_row(
-        &self,
-        song: &Song,
-        index: usize,
-        narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn song_row(&self, song: &Song, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.ui_colors();
         let playable = self.local_song_playable(&song.id);
         let song_source = if self.navigation.current() == Page::Playlist {
@@ -1456,14 +1401,14 @@ impl Mio {
                 self.t("music.songList.play"),
                 song.title
             ))
-            .size(px(if narrow { 44. } else { 32. }))
+            .size(px(32.))
             .rounded_full()
             .text_color(color(mode, "--td-brand-color"))
             .relative()
             .flex()
             .items_center()
             .justify_center()
-            .when(!narrow && !playing, |button| {
+            .when(!playing, |button| {
                 button.child(
                     div()
                         .text_size(px(14.))
@@ -1479,7 +1424,7 @@ impl Mio {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(!narrow && !playing, |play| play.opacity(0.))
+                    .when(!playing, |play| play.opacity(0.))
                     .group_hover(row_group.clone(), |style| style.opacity(1.))
                     .child(glyph("bofang").text_size(px(16.))),
             )
@@ -1505,10 +1450,15 @@ impl Mio {
             .flex()
             .items_center()
             .min_w_0()
-            .px(px(if narrow { 4. } else { 10. }))
+            .px(px(10.))
             .py(px(8.))
-            .border_b_1()
-            .border_color(color(mode, "--song-list-item-border"))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(if playing {
+                white().opacity(0.48)
+            } else {
+                transparent_black()
+            })
             .bg(if playing {
                 color(mode, "--song-list-item-playing")
             } else {
@@ -1523,7 +1473,7 @@ impl Mio {
             })
             .child(
                 div()
-                    .w(px(if narrow { 44. } else { 50. }))
+                    .w(px(50.))
                     .flex_shrink_0()
                     .flex()
                     .justify_center()
@@ -1567,13 +1517,13 @@ impl Mio {
                     .overflow_hidden()
                     .flex()
                     .items_center()
-                    .pl(px(if narrow { 4. } else { 10. }))
+                    .pl(px(10.))
                     .gap(px(10.))
                     .child(
                         img(cover)
                             .size(px(40.))
                             .object_fit(ObjectFit::Cover)
-                            .rounded(px(4.))
+                            .rounded(px(10.))
                             .flex_shrink_0(),
                     )
                     .child(
@@ -1655,22 +1605,19 @@ impl Mio {
                     )
                     .on_click(move |event, window, cx| activate(event, window, cx)),
             )
-            .when(!narrow, |row| {
-                row.child(
-                    div()
-                        .w(px(200.))
-                        .flex_shrink_0()
-                        .px(px(10.))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .text_size(px(12.))
-                        .text_color(color(mode, "--song-list-album-color"))
-                        .child(song.album.clone()),
-                )
-            })
             .child(
                 div()
-                    .w(px(if narrow { 44. } else { 60. }))
+                    .w(self.album_column(200.))
+                    .flex_shrink_0()
+                    .px(px(10.))
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(color(mode, "--song-list-album-color"))
+                    .child(song.album.clone()),
+            )
+            .child(
+                div()
+                    .w(px(60.))
                     .flex_shrink_0()
                     .flex()
                     .justify_center()
@@ -1681,12 +1628,12 @@ impl Mio {
                             true,
                             cx,
                         )
-                        .size(px(if narrow { 44. } else { 32. })),
+                        .size(px(32.)),
                     ),
             )
             .child(
                 div()
-                    .w(px(if narrow { 52. } else { 80. }))
+                    .w(px(80.))
                     .h(px(44.))
                     .relative()
                     .flex_shrink_0()
@@ -1695,30 +1642,25 @@ impl Mio {
                     .justify_center()
                     .text_size(px(12.))
                     .text_color(color(mode, "--td-text-color-placeholder"))
-                    .when(!narrow, |cell| {
-                        cell.child(
-                            div()
-                                .group_hover(row_group.clone(), |duration| duration.opacity(0.))
-                                .child(format!(
-                                    "{:02}:{:02}",
-                                    song.duration / 60,
-                                    song.duration % 60
-                                )),
-                        )
-                    })
+                    .child(
+                        div()
+                            .group_hover(row_group.clone(), |duration| duration.opacity(0.))
+                            .child(format!(
+                                "{:02}:{:02}",
+                                song.duration / 60,
+                                song.duration % 60
+                            )),
+                    )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .gap(px(if narrow { 0. } else { 2. }))
-                            .when(!narrow, |actions| {
-                                actions
-                                    .absolute()
-                                    .size_full()
-                                    .opacity(0.)
-                                    .group_hover(row_group.clone(), |actions| actions.opacity(1.))
-                            })
+                            .gap(px(2.))
+                            .absolute()
+                            .size_full()
+                            .opacity(0.)
+                            .group_hover(row_group.clone(), |actions| actions.opacity(1.))
                             .child(
                                 control(
                                     SharedString::from(format!("track-download-{index}")),
@@ -1728,12 +1670,8 @@ impl Mio {
                                     cx,
                                 )
                                 .disabled(true)
-                                .w(px(if narrow { 26. } else { 28. }))
-                                .h(px(if narrow {
-                                    44.
-                                } else {
-                                    28.
-                                })),
+                                .w(px(28.))
+                                .h(px(28.)),
                             )
                             .child(
                                 control(
@@ -1745,8 +1683,8 @@ impl Mio {
                                 )
                                 .icon(glyph("zengjia").size(px(14.)))
                                 .disabled(!playable || self.store.is_none() || self.favorites.busy)
-                                .w(px(if narrow { 26. } else { 28. }))
-                                .h(px(if narrow { 44. } else { 28. }))
+                                .w(px(28.))
+                                .h(px(28.))
                                 .on_click(cx.listener({
                                     let song = song.clone();
                                     move |this, _, window, cx| {
@@ -1806,124 +1744,93 @@ impl Mio {
             .hover(brand.opacity(0.22))
             .active(brand.opacity(0.22));
         window.open_dialog(cx, move |dialog, window, _| {
-            let narrow = window.viewport_size().width <= px(768.);
-            let gutter = (f32::from(window.viewport_size().width) * 0.04).clamp(16., 24.);
             let view = view.clone();
             let album = album.clone();
             let songs = songs.clone();
             dialog
-                .w(px(if narrow {
-                    (f32::from(window.viewport_size().width) - 2. * gutter).min(440.)
-                } else {
-                    (f32::from(window.viewport_size().width) - 32.).min(420.)
-                }))
+                .w(px((f32::from(window.viewport_size().width) - 32.).min(420.)))
                 .margin_top((window.viewport_size().height - px(250.)) / 2.)
-                .when(narrow, |dialog| dialog.bottom_offset(px(12.)))
                 .rounded(px(22.))
-                .p(px(if narrow { 16. } else { 28. }))
-                .when(narrow, |dialog| dialog.pt(px(12.)))
+                .p(px(28.))
                 .gap(px(0.))
                 .bg(glass_dialog_bg(colors))
                 .border_color(glass_dialog_border(colors))
-                .overlay_tint(if narrow {
-                    color(colors, "--mobile-scrim")
-                } else {
-                    black().opacity(0.45)
-                })
+                .overlay_tint(black().opacity(0.45))
                 .when(cfg!(target_os = "macos"), |dialog| {
                     dialog
-                        .overlay_filter(
-                            if narrow { 12. } else { 8. },
-                            if narrow { 1.8 } else { 1.4 },
-                        )
+                        .overlay_filter(8., 1.4)
                         .surface_filter(6.56, 1.8, px(22.))
                 })
                 .close_button(false)
                 // The source confirms only an activated button; Enter on the dialog is inert.
                 .on_ok(|_, _, _| false)
                 .title(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .when(narrow, |header| {
-                            header.child(
+                    div().flex().flex_col().mb(px(10.)).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .h(px(42.))
+                            .child(
                                 div()
-                                    .w(px(38.))
-                                    .h(px(4.))
+                                    .size(px(42.))
                                     .flex_shrink_0()
-                                    .mb(px(12.))
-                                    .mx_auto()
-                                    .rounded_full()
-                                    .bg(rgb(0x787880).opacity(0.36)),
+                                    .rounded(px(13.))
+                                    .border_1()
+                                    .border_color(primary.opacity(0.08))
+                                    .bg(linear_gradient(
+                                        135.,
+                                        linear_color_stop(brand.opacity(0.18), 0.),
+                                        linear_color_stop(rgb(0x8c50ff).opacity(0.12), 1.),
+                                    ))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(brand)
+                                    .child(
+                                        if shuffle {
+                                            icon("Shuffle")
+                                        } else {
+                                            glyph("bofang")
+                                        }
+                                        .size(px(20.)),
+                                    ),
                             )
-                        })
-                        .mb(px(if narrow { 6. } else { 10. }))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .h(px(if narrow { 44. } else { 42. }))
-                                .child(
-                                    div()
-                                        .size(px(if narrow { 38. } else { 42. }))
-                                        .flex_shrink_0()
-                                        .rounded(px(if narrow { 12. } else { 13. }))
-                                        .border_1()
-                                        .border_color(primary.opacity(0.08))
-                                        .bg(linear_gradient(
-                                            135.,
-                                            linear_color_stop(brand.opacity(0.18), 0.),
-                                            linear_color_stop(rgb(0x8c50ff).opacity(0.12), 1.),
-                                        ))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_color(brand)
-                                        .child(
-                                            if shuffle {
-                                                icon("Shuffle")
-                                            } else {
-                                                glyph("bofang")
-                                            }
-                                            .size(px(20.)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .text_size(px(17.))
-                                        .line_height(relative(1.2))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(primary)
-                                        .child(title.clone()),
-                                )
-                                .child(
-                                    gpui_kit::base::Button::new("close-album-confirm")
-                                        .accessibility_label(close.clone())
-                                        .size(px(if narrow { 44. } else { 30. }))
-                                        .flex_shrink_0()
-                                        .rounded(px(if narrow { 999. } else { 9. }))
-                                        .border_1()
-                                        .border_color(primary.opacity(0.08))
-                                        .bg(primary.opacity(0.03))
-                                        .text_color(secondary)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .hover(|button| {
-                                            button
-                                                .bg(rgb(0xff5050).opacity(0.15))
-                                                .border_color(rgb(0xff5050).opacity(0.25))
-                                                .text_color(color(colors, "--td-error-color"))
-                                        })
-                                        .child(icon("WindowClose").size(px(13.)))
-                                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                                ),
-                        ),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .text_size(px(17.))
+                                    .line_height(relative(1.2))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(primary)
+                                    .child(title.clone()),
+                            )
+                            .child(
+                                gpui_kit::base::Button::new("close-album-confirm")
+                                    .accessibility_label(close.clone())
+                                    .size(px(30.))
+                                    .flex_shrink_0()
+                                    .rounded(px(9.))
+                                    .border_1()
+                                    .border_color(primary.opacity(0.08))
+                                    .bg(primary.opacity(0.03))
+                                    .text_color(secondary)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .hover(|button| {
+                                        button
+                                            .bg(rgb(0xff5050).opacity(0.15))
+                                            .border_color(rgb(0xff5050).opacity(0.25))
+                                            .text_color(color(colors, "--td-error-color"))
+                                    })
+                                    .child(icon("WindowClose").size(px(13.)))
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            ),
+                    ),
                 )
                 .content({
                     let body = body.clone();
@@ -1940,9 +1847,8 @@ impl Mio {
                     div()
                         .flex()
                         .justify_end()
-                        .gap(px(if narrow { 8. } else { 10. }))
-                        .mt(px(if narrow { 20. } else { 24. }))
-                        .when(narrow, |footer| footer.flex_col_reverse())
+                        .gap(px(10.))
+                        .mt(px(24.))
                         .child(
                             Button::new("cancel-album-play")
                                 .label(cancel.clone())
@@ -1950,12 +1856,11 @@ impl Mio {
                                 .custom(cancel_style)
                                 .border_color(primary.opacity(0.08))
                                 .min_w(px(92.))
-                                .h(px(if narrow { 44. } else { 38. }))
+                                .h(px(38.))
                                 .px(px(18.))
-                                .rounded(px(if narrow { 999. } else { 12. }))
+                                .rounded(px(12.))
                                 .text_size(px(14.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .when(narrow, |button| button.w_full())
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
@@ -1965,12 +1870,11 @@ impl Mio {
                                 .custom(confirm_style)
                                 .border_color(brand.opacity(0.32))
                                 .min_w(px(92.))
-                                .h(px(if narrow { 44. } else { 38. }))
+                                .h(px(38.))
                                 .px(px(18.))
-                                .rounded(px(if narrow { 999. } else { 12. }))
+                                .rounded(px(12.))
                                 .text_size(px(14.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .when(narrow, |button| button.w_full())
                                 .on_click(move |_, window, cx| {
                                     let _ = view.update(cx, |this, cx| {
                                         if this.album_song_revision != revision

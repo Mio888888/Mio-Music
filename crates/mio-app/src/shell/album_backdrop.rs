@@ -10,7 +10,6 @@ struct Key {
     image: ImageId,
     width: u32,
     height: u32,
-    narrow: bool,
     dark: bool,
 }
 
@@ -37,7 +36,6 @@ pub(super) struct Layer {
     pub state: Entity<AlbumBackdrop>,
     pub cover: Option<Arc<RenderImage>>,
     pub frame: std::rc::Rc<std::cell::Cell<usize>>,
-    pub narrow: bool,
     pub dark: bool,
     pub corners: Corners<Pixels>,
 }
@@ -63,7 +61,6 @@ impl RenderOnce for Layer {
             cx,
         );
         let state = self.state;
-        let narrow = self.narrow;
         let dark = self.dark;
         let corners = self.corners;
         let frame = self.frame;
@@ -78,7 +75,6 @@ impl RenderOnce for Layer {
                         image: cover.id,
                         width: f32::from(bounds.size.width).ceil().max(1.) as u32,
                         height: f32::from(bounds.size.height).ceil().max(1.) as u32,
-                        narrow,
                         dark,
                     };
                     if state.key != Some(key) {
@@ -118,7 +114,7 @@ impl RenderOnce for Layer {
             move |bounds, image, window, _| {
                 if let Some((image, frame)) = image {
                     // CSS transforms the already blurred and masked pseudo-element.
-                    let scale = if narrow { 1.08 } else { 1.1 };
+                    let scale = 1.1;
                     let expanded = bounds.size.map(|v| v * scale);
                     let image_bounds = Bounds::new(
                         bounds.center() - point(expanded.width / 2., expanded.height / 2.),
@@ -217,9 +213,7 @@ fn rasterize_frame(
         let rgb = [pixel[0] as f32, pixel[1] as f32, pixel[2] as f32];
         let luminance = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
         for (c, value) in rgb.into_iter().enumerate() {
-            let value = if key.narrow {
-                luminance + (value - luminance) * 1.2
-            } else if key.dark {
+            let value = if key.dark {
                 (value * 0.5 + luminance * 0.5) * 0.6
             } else {
                 value
@@ -227,11 +221,7 @@ fn rasterize_frame(
             pixel[c] = value.round().clamp(0., 255.) as u8;
         }
         let y = (y as f32 + 0.5) / height as f32;
-        let (start, middle, stop, end) = if key.narrow {
-            (0.72, 0.12, 0.72, 1.)
-        } else {
-            (0.8, 0.05, 0.6, 0.7)
-        };
+        let (start, middle, stop, end) = (0.8, 0.05, 0.6, 0.7);
         let mask = if y <= stop {
             start + (middle - start) * y / stop
         } else {

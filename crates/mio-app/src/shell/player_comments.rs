@@ -377,39 +377,36 @@ impl Mio {
             }
         }
         let accent = self.theme_palette().map(|p| p.main).unwrap_or(white());
-        let tabs = div()
-            .flex()
-            .gap(px(if width <= 768. { 8. } else { 20. }))
-            .children((0..2).map(|tab| {
-                Button::new(if tab == 0 {
-                    "comments-hot"
+        let tabs = div().flex().gap(px(20.)).children((0..2).map(|tab| {
+            Button::new(if tab == 0 {
+                "comments-hot"
+            } else {
+                "comments-latest"
+            })
+            .ghost()
+            .custom(
+                gpui_kit::component::button::ButtonCustomVariant::new(cx)
+                    .foreground(white().opacity(0.9))
+                    .hover(white().opacity(0.1)),
+            )
+            .px(px(10.))
+            .label(format!(
+                "{} {}",
+                self.t(if tab == 0 {
+                    "play.comments.hot"
                 } else {
-                    "comments-latest"
-                })
-                .ghost()
-                .custom(
-                    gpui_kit::component::button::ButtonCustomVariant::new(cx)
-                        .foreground(white().opacity(0.9))
-                        .hover(white().opacity(0.1)),
-                )
-                .px(px(if width <= 768. { 4. } else { 10. }))
-                .label(format!(
-                    "{} {}",
-                    self.t(if tab == 0 {
-                        "play.comments.hot"
-                    } else {
-                        "play.comments.latest"
-                    }),
-                    count(self.comments.pages[tab].total)
-                ))
-                .text_color(white().opacity(if active == tab { 1. } else { 0.6 }))
-                .when(active == tab, |el| el.border_b(px(3.)).border_color(accent))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.comments.active = tab;
-                    this.sync_comments(cx);
-                    cx.notify();
-                }))
-            }));
+                    "play.comments.latest"
+                }),
+                count(self.comments.pages[tab].total)
+            ))
+            .text_color(white().opacity(if active == tab { 1. } else { 0.6 }))
+            .when(active == tab, |el| el.border_b(px(3.)).border_color(accent))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.comments.active = tab;
+                this.sync_comments(cx);
+                cx.notify();
+            }))
+        }));
         div()
             .id("comments-overlay")
             .absolute()

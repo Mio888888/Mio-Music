@@ -387,17 +387,12 @@ impl Mio {
             action,
         });
         window.open_dialog(cx, move |dialog, window, _| {
-            let narrow = window.viewport_size().width <= px(768.);
             let width = f32::from(window.viewport_size().width);
             let gutter = (width * 0.04).clamp(16., 24.);
             dialog
-                .w(px((width - 2. * gutter).min(if narrow {
-                    420.
-                } else {
-                    480.
-                })))
+                .w(px((width - 2. * gutter).min(480.)))
                 .margin_top(window.viewport_size().height * 0.2)
-                .rounded(px(if narrow { 22. } else { 6. }))
+                .rounded(px(6.))
                 .p(px(0.))
                 .gap(px(0.))
                 .bg(color(colors, "--td-bg-color-container"))
@@ -410,7 +405,7 @@ impl Mio {
     }
 
     /// The path box of a directory block: a read-only field and its two buttons.
-    fn directory_block(&self, cache: bool, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn directory_block(&self, cache: bool, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.ui_colors();
         let (title, description, path, size, id, placeholder) = if cache {
             (
@@ -453,7 +448,7 @@ impl Mio {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(color(mode, "--td-text-color-primary"))
                             .child(title),
@@ -480,9 +475,8 @@ impl Mio {
             )
             .child(
                 div()
-                    .mt(px(12.))
+                    .mt(px(8.))
                     .flex()
-                    .when(narrow, |row| row.flex_col())
                     .gap(px(8.))
                     .child(
                         div()
@@ -534,9 +528,8 @@ impl Mio {
 
     pub(super) fn storage_directory_groups(
         &mut self,
-        narrow: bool,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<Stateful<Div>> {
         if self.storage_info.dirty {
             self.storage_info.dirty = false;
             self.refresh_storage_info(cx);
@@ -545,16 +538,16 @@ impl Mio {
         let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
         let directory = self
-            .setting_group("storage-directory", None, narrow)
+            .setting_group("storage-directory", None)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .mb(px(16.))
+                    .mb(px(10.))
                     .child(
                         div()
-                            .text_size(px(if narrow { 16. } else { 18. }))
+                            .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(primary)
                             .child(self.t("settings.storage.directoryConfig")),
@@ -567,17 +560,17 @@ impl Mio {
                             })),
                     ),
             )
-            .child(self.directory_block(true, narrow, cx))
+            .child(self.directory_block(true, cx))
             .child(
                 div()
                     .w_full()
                     .h(px(1.))
-                    .my(px(24.))
+                    .my(px(12.))
                     .bg(color(mode, "--td-border-level-1-color")),
             )
-            .child(self.directory_block(false, narrow, cx))
+            .child(self.directory_block(false, cx))
             .child(
-                div().mt(px(20.)).child(
+                div().mt(px(14.)).child(
                     Button::new("dir-save")
                         .label(self.t("settings.storage.saveSettings"))
                         .primary()
@@ -586,8 +579,7 @@ impl Mio {
                             cx.listener(|this, _, window, cx| this.save_directories(window, cx)),
                         ),
                 ),
-            )
-            .into_any_element();
+            );
 
         let info = &self.storage_info;
         let cache_count = info.cache_files;
@@ -607,7 +599,7 @@ impl Mio {
         );
         let clearing = info.clearing;
         let cache = self
-            .setting_group("storage-cache", None, narrow)
+            .setting_group("storage-cache", None)
             .child(
                 div()
                     .flex()
@@ -615,10 +607,10 @@ impl Mio {
                     .justify_between()
                     .flex_wrap()
                     .gap(px(8.))
-                    .mb(px(16.))
+                    .mb(px(10.))
                     .child(
                         div()
-                            .text_size(px(if narrow { 16. } else { 18. }))
+                            .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(primary)
                             .child(self.t("settings.storage.localCacheConfig")),
@@ -650,8 +642,7 @@ impl Mio {
                                 .child(self.t("settings.storage.noCache")),
                         )
                     }),
-            )
-            .into_any_element();
+            );
 
         let auto_cache = self.app_settings.auto_cache_music;
         let limit = self.app_settings.cache_size_limit;
@@ -693,7 +684,6 @@ impl Mio {
             .setting_group(
                 "storage-cache-strategy",
                 Some(self.t("settings.storage.cacheStrategy")),
-                narrow,
             )
             .child(
                 self.setting_item(
@@ -701,6 +691,7 @@ impl Mio {
                     self.t("settings.storage.autoCacheMusic"),
                     Some(self.t("settings.storage.autoCacheMusicDesc")),
                     Switch::new("auto-cache-switch")
+                        .color(crate::skin::glass::switch_on())
                         .accessibility_label(self.t("settings.storage.autoCacheMusic"))
                         .checked(auto_cache)
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -710,7 +701,6 @@ impl Mio {
                             cx.notify();
                         }))
                         .into_any_element(),
-                    narrow,
                 ),
             )
             .when(auto_cache, |group| {
@@ -719,16 +709,13 @@ impl Mio {
                     self.t("settings.storage.cacheSizeLimit"),
                     Some(self.t("settings.storage.cacheSizeLimitDesc")),
                     limits.into_any_element(),
-                    narrow,
                 ))
-            })
-            .into_any_element();
+            });
 
         let scan = self
             .setting_group(
                 "storage-local-scan",
                 Some(self.t("settings.storage.localScanTitle")),
-                narrow,
             )
             .child(
                 self.setting_item(
@@ -736,6 +723,7 @@ impl Mio {
                     self.t("settings.storage.skipHiddenFiles"),
                     Some(self.t("settings.storage.skipHiddenFilesDesc")),
                     Switch::new("skip-hidden-switch")
+                        .color(crate::skin::glass::switch_on())
                         .accessibility_label(self.t("settings.storage.skipHiddenFiles"))
                         .checked(self.app_settings.skip_hidden_files)
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -744,10 +732,8 @@ impl Mio {
                             cx.notify();
                         }))
                         .into_any_element(),
-                    narrow,
                 ),
-            )
-            .into_any_element();
+            );
         let secondary_text = secondary;
         let import = self
             .setting_group(
@@ -760,7 +746,6 @@ impl Mio {
                     }
                     .to_owned(),
                 ),
-                narrow,
             )
             .child(
                 self.setting_item(
@@ -817,7 +802,6 @@ impl Mio {
                             )
                         })
                         .into_any_element(),
-                    narrow,
                 ),
             )
             .children(self.storage_info.import_result.clone().map(|message| {
@@ -826,8 +810,7 @@ impl Mio {
                     .text_size(px(13.))
                     .text_color(secondary_text)
                     .child(message)
-            }))
-            .into_any_element();
+            }));
         vec![directory, cache, strategy, scan, import]
     }
 }

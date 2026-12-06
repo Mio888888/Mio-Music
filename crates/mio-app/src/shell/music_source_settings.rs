@@ -1,12 +1,13 @@
-//! The music source category of the settings page (`MusicSourceSection.vue`): the Subsonic
-//! form (its own entity), and — with a plugin installed — the source cards, the quality tags of
-//! the selected source, the global quality and the resulting configuration.
+//! The music source tab of the sources page: what is in use now, the source cards, the quality
+//! of the selected source and the global quality; or, with no source yet, how to get one.
 //!
 //! The choice is kept the way the original keeps it: `selectSources` and `selectQuality`
 //! (`AppSettings`) and one quality per source (`sourceQualityMap`, shared with the download
 //! dialog's remembered quality). Playback and downloads read it through `quality::preference`.
+use super::effects_settings::{SIDE_COLUMN, pane, section_title};
 use super::settings_page::Choice;
 use super::*;
+use crate::skin::{glass, glyph};
 use gpui_kit::component::{
     IndexPath,
     select::{Select, SelectEvent, SelectState},
@@ -53,6 +54,8 @@ pub(super) struct MusicSourceUi {
     /// The option shown; defaults to the highest common quality.
     selected: Option<String>,
     signature: String,
+    /// The sources page shows its music sources tab, which leads, rather than its plugins.
+    pub(super) sources_tab: bool,
 }
 
 impl MusicSourceUi {
@@ -71,6 +74,7 @@ impl MusicSourceUi {
                 options: Vec::new(),
                 selected: None,
                 signature: String::new(),
+                sources_tab: true,
             },
             vec![subscription],
         )
@@ -82,6 +86,24 @@ struct SourceOption {
     id: String,
     name: String,
     qualities: Vec<String>,
+}
+
+/// The source's picture or own mark; the initial where there is only the stock note.
+fn source_logo(id: &str, name: &str) -> AnyElement {
+    let provider = mio_music_sdk::provider(id);
+    match provider.as_ref().and_then(|p| p.icon()) {
+        Some(icon) if icon != "🎵" => Mio::plugin_source_icon(id, 40.),
+        _ => div()
+            .text_size(px(17.))
+            .font_weight(FontWeight::BOLD)
+            .child(
+                name.chars()
+                    .take(1)
+                    .flat_map(char::to_uppercase)
+                    .collect::<String>(),
+            )
+            .into_any_element(),
+    }
 }
 
 impl Mio {
@@ -291,57 +313,130 @@ impl Mio {
         }
     }
 
+    /// With nothing to choose from yet: what to do about it, in three steps.
+    fn music_source_empty(&self, height: f32, cx: &mut Context<Self>) -> AnyElement {
+        let secondary = color(self.ui_colors(), "--td-text-color-secondary");
+        let en = self.english;
+        let tr = move |zh: &str, en_text: &str| if en { en_text } else { zh }.to_string();
+        let step = |number: &'static str, title: String, text: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.))
+                .p(px(16.))
+                .rounded(px(18.))
+                .border_1()
+                .border_color(white().opacity(0.14))
+                .bg(white().opacity(0.06))
+                .text_center()
+                .child(
+                    div()
+                        .size(px(28.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_1()
+                        .border_color(white().opacity(0.30))
+                        .bg(white().opacity(0.14))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(number),
+                )
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .text_color(secondary)
+                        .child(text),
+                )
+        };
+        pane("music-source")
+            .items_center()
+            .justify_center()
+            .gap(px(20.))
+            .min_h(px(height))
+            .p(px(28.))
+            .child(
+                div()
+                    .size(px(72.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .border_color(white().opacity(0.28))
+                    .bg(white().opacity(0.10))
+                    .child(glyph("chajian").size(px(34.))),
+            )
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.t("settings.musicSource.noPluginTitle")),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(720.))
+                    .flex()
+                    .items_stretch()
+                    .gap(px(12.))
+                    .child(step(
+                        "1",
+                        tr("启用插件", "Turn a plugin on"),
+                        tr(
+                            "启用或安装一个列表插件",
+                            "Enable or install a music list plugin",
+                        ),
+                    ))
+                    .child(step(
+                        "2",
+                        tr("完成配置", "Set it up"),
+                        tr(
+                            "服务器插件填写地址和账号",
+                            "Server plugins need an address and account",
+                        ),
+                    ))
+                    .child(step(
+                        "3",
+                        tr("回到这里", "Come back"),
+                        tr("选择音乐源和音质", "Pick a source and quality"),
+                    )),
+            )
+            .child(
+                Button::new("music-go-plugins")
+                    .label(self.t("settings.musicSource.goToPlugin"))
+                    .primary()
+                    .h(px(36.))
+                    .px(px(22.))
+                    .on_click(cx.listener(|this, _, _, cx| this.show_sources_tab(false, cx))),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn music_groups(
         &mut self,
-        narrow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mode = self.ui_colors();
-        let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
-        let brand = color(mode, "--td-brand-color");
-        let mut groups: Vec<AnyElement> = Vec::new();
+        let success = color(mode, "--td-success-color");
+        let viewport = window.viewport_size();
         let options = self.source_options();
         if self.online.is_none() || options.is_empty() {
-            groups.push(
-                self.setting_group("music-source", None, narrow)
-                    .child(
-                        div()
-                            .py(px(8.))
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(primary)
-                                    .child(self.t("settings.musicSource.noPluginTitle")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(secondary)
-                                    .child(self.t("settings.musicSource.noPluginDesc")),
-                            )
-                            .child(
-                                Button::new("music-go-plugins")
-                                    .label(self.t("settings.musicSource.goToPlugin"))
-                                    .primary()
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.switch_to_plugins(cx)),
-                                    ),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-            return groups;
+            // Fills what the tabs and the player leave of the window.
+            let height = (f32::from(viewport.height) - 250.).clamp(380., 640.);
+            return vec![self.music_source_empty(height, cx)];
         }
         self.sync_music_source_controls(&options, window, cx);
         let Some((selected_index, selected_quality)) = self.selection(&options) else {
-            return groups;
+            return Vec::new();
         };
         let selected_id = options[selected_index].id.clone();
         let selected_name = options[selected_index].name.clone();
@@ -351,59 +446,75 @@ impl Mio {
             .map(|o| o.plugin.name.clone())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| self.t("settings.musicSource.unknownPlugin"));
+        let width = f32::from(viewport.width) - glass::SIDEBAR_WIDTH;
+        let two_columns = width >= 800.;
 
-        // The plugin in use.
-        groups.push(
-            self.setting_group("music-plugin", None, narrow)
+        // The configuration as it stands: the plugin in use, the source and its quality.
+        let stat = |label: String, value: String| {
+            div()
+                .flex_shrink_0()
+                .min_w(px(112.))
+                .flex()
+                .flex_col()
+                .px(px(14.))
+                .border_l_1()
+                .border_color(white().opacity(0.14))
+                .child(div().text_size(px(12.)).text_color(secondary).child(label))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(9.))
-                        .px(px(14.))
-                        .py(px(10.))
-                        .rounded(px(10.))
-                        .border_1()
-                        .border_color(brand.opacity(0.3))
-                        .bg(color(mode, "--td-bg-color-container"))
-                        .child(
-                            div()
-                                .size(px(8.))
-                                .rounded(px(4.))
-                                .bg(color(mode, "--td-success-color")),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(14.4))
-                                .text_color(primary)
-                                .child(
-                                    self.t("settings.musicSource.currentConfig")
-                                        .replace("{name}", &plugin_name),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .px(px(10.))
-                                .py(px(2.))
-                                .rounded(px(999.))
-                                .text_size(px(11.5))
-                                .text_color(color(mode, "--td-success-color"))
-                                .bg(color(mode, "--td-success-color").opacity(0.12))
-                                .border_1()
-                                .border_color(color(mode, "--td-success-color").opacity(0.3))
-                                .child(self.t("settings.musicSource.enabled")),
-                        ),
+                        .whitespace_nowrap()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(value),
                 )
-                .into_any_element(),
-        );
+        };
+        let summary = pane("music-status")
+            .flex_row()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .pr(px(10.))
+                    .child(
+                        div()
+                            .size(px(9.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(success),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(
+                                self.t("settings.musicSource.currentConfig")
+                                    .replace("{name}", &plugin_name),
+                            ),
+                    )
+                    .child(
+                        plugin_manager::chip(self.t("settings.musicSource.enabled"), success)
+                            .flex_shrink_0(),
+                    ),
+            )
+            .child(stat(
+                self.t("settings.musicSource.musicSourceLabel"),
+                selected_name.clone(),
+            ))
+            .child(stat(
+                self.t("settings.musicSource.qualityLabel"),
+                selected_quality
+                    .as_deref()
+                    .map(|q| self.quality_name(q))
+                    .unwrap_or_default(),
+            ));
 
-        // Source cards.
+        // Source cards, as many abreast as the column holds.
         let mut cards = div().flex().flex_wrap().gap(px(10.));
         for source in &options {
             let active = source.id == selected_id;
@@ -416,66 +527,42 @@ impl Mio {
                 .cloned()
                 .or_else(|| active.then(|| selected_quality.clone()).flatten());
             let tag = own_quality.map(|quality| {
-                let (fg, bg, border) = match tier(&quality) {
-                    Tier::Standard => (secondary, primary.opacity(0.06), primary.opacity(0.12)),
-                    Tier::Lossless => (brand, brand.opacity(0.10), brand.opacity(0.24)),
-                    Tier::HiRes => (
-                        rgb(0xb8860b).into(),
-                        rgba(0xffc10724).into(),
-                        rgba(0xffc10759).into(),
-                    ),
+                let fg: Hsla = match tier(&quality) {
+                    Tier::Standard => secondary,
+                    Tier::Lossless => white(),
+                    Tier::HiRes => rgb(0xffd28c).into(),
                 };
-                div()
-                    .px(px(7.))
-                    .py(px(1.))
-                    .rounded(px(999.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(fg)
-                    .bg(bg)
-                    .border_1()
-                    .border_color(border)
-                    .child(self.quality_name(&quality))
+                plugin_manager::chip(self.quality_name(&quality), fg)
             });
             cards = cards.child(
                 div()
                     .id(SharedString::from(format!("source-card-{id}")))
-                    .relative()
+                    .flex_grow(1.)
+                    .flex_basis(px(200.))
+                    .max_w(px(320.))
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .min_w(px(215.))
-                    .when(!narrow, |card| card.w(px(230.)))
-                    .when(narrow, |card| card.w_full())
-                    .px(px(14.))
-                    .py(px(11.))
-                    .rounded(px(12.))
+                    .p(px(12.))
+                    .rounded(px(18.))
                     .border_1()
-                    .border_color(if active {
-                        brand
-                    } else {
-                        color(mode, "--td-border-level-1-color")
-                    })
-                    .bg(if active {
-                        brand.opacity(0.09)
-                    } else {
-                        color(mode, "--td-bg-color-container")
-                    })
+                    .border_color(white().opacity(if active { 0.60 } else { 0.16 }))
+                    .bg(white().opacity(if active { 0.18 } else { 0.06 }))
                     .cursor_pointer()
-                    .hover(move |card| card.border_color(brand.opacity(0.4)))
+                    .hover(move |card| card.bg(white().opacity(if active { 0.20 } else { 0.11 })))
                     .on_click(cx.listener(move |this, _, _, cx| this.select_music_source(&id, cx)))
                     .child(
                         div()
-                            .size(px(36.))
+                            .size(px(40.))
                             .flex_shrink_0()
-                            .rounded(px(18.))
+                            .rounded(px(13.))
                             .overflow_hidden()
-                            .bg(color(mode, "--td-brand-color-1"))
+                            .bg(white().opacity(0.12))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_color(secondary)
-                            .child(Self::plugin_source_icon(&source.id, 36.)),
+                            .child(source_logo(&source.id, &source.name)),
                     )
                     .child(
                         div()
@@ -483,206 +570,144 @@ impl Mio {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(14.))
+                                    .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(primary)
                                     .child(source.name.clone()),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .text_size(px(12.))
-                                    .text_color(secondary)
-                                    .child(self.t("settings.musicSource.sourceType"))
-                                    .when_some(tag, |row, tag| row.child(tag)),
-                            ),
+                            .child(div().flex().mt(px(2.)).children(tag)),
                     )
-                    .when(active, |card| {
-                        card.child(
-                            div()
-                                .absolute()
-                                .top(px(-7.))
-                                .right(px(-7.))
-                                .size(px(18.))
-                                .rounded(px(9.))
-                                .bg(brand)
-                                .text_color(color(mode, "--td-text-color-anti"))
-                                .text_size(px(11.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child("✓"),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .size(px(20.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border_1()
+                            .border_color(white().opacity(if active { 1. } else { 0.30 }))
+                            .when(active, |mark| {
+                                mark.bg(white())
+                                    .text_color(color(mode, "--td-text-color-anti"))
+                                    .text_size(px(12.))
+                                    .child("✓")
+                            }),
+                    ),
             );
         }
-        groups.push(
-            self.setting_group(
-                "music-source",
-                Some(self.t("settings.musicSource.musicSourceSelect")),
-                narrow,
-            )
-            .child(cards)
-            .into_any_element(),
-        );
+        let sources = pane("music-source")
+            .gap(px(12.))
+            .child(section_title(
+                self.t("settings.musicSource.musicSourceSelect"),
+            ))
+            .child(cards);
 
-        // Quality tags of the selected source.
+        // Quality of the selected source, one row each.
         let declared = sorted(&options[selected_index].qualities);
-        if !declared.is_empty() {
-            let mut tags = div().flex().flex_wrap().gap(px(8.)).py(px(8.));
+        let quality = (!declared.is_empty()).then(|| {
+            let mut rows = div().flex().flex_col().gap(px(4.));
             for quality in &declared {
                 let active = selected_quality.as_deref() == Some(quality.as_str());
                 let value = quality.clone();
-                tags =
-                    tags.child(
-                        div()
-                            .id(SharedString::from(format!("quality-tag-{quality}")))
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .px(px(14.))
-                            .py(px(6.))
-                            .rounded(px(999.))
-                            .border_1()
-                            .border_color(if active { brand } else { primary.opacity(0.14) })
-                            .bg(if active {
-                                brand.opacity(0.10)
-                            } else {
-                                color(mode, "--td-bg-color-container")
-                            })
-                            .cursor_pointer()
-                            .hover(move |tag| tag.border_color(brand.opacity(0.4)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                rows = rows.child(
+                    div()
+                        .id(SharedString::from(format!("quality-tag-{quality}")))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .px(px(14.))
+                        .py(px(6.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(white().opacity(if active { 0.50 } else { 0. }))
+                        .when(active, |row| {
+                            row.bg(white().opacity(0.18))
+                                .font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .cursor_pointer()
+                        .hover(move |row| row.bg(white().opacity(if active { 0.20 } else { 0.10 })))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| {
                                 this.select_music_quality(&value, cx)
-                            }))
-                            .when(active, |tag| {
-                                tag.child(div().text_size(px(12.)).text_color(brand).child("✓"))
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(if active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .text_color(if active { brand } else { secondary })
-                                    .child(self.quality_name(quality)),
-                            ),
-                    );
-            }
-            groups.push(
-                self.setting_group("music-quality", None, narrow)
-                    .child(
-                        div()
-                            .mb(px(6.))
-                            .flex()
-                            .items_baseline()
-                            .gap(px(6.))
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(primary)
-                                    .child(self.t("settings.musicSource.qualitySelect")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .text_color(secondary)
-                                    .child(format!("— {selected_name}")),
-                            ),
-                    )
-                    .child(tags)
-                    .when_some(selected_quality.clone(), |group, quality| {
-                        group.child(
-                            div()
-                                .mt(px(4.))
-                                .text_size(px(13.))
-                                .line_height(relative(1.45))
-                                .text_color(secondary)
-                                .child(self.quality_description(&quality)),
+                            }),
                         )
-                    })
-                    .into_any_element(),
-            );
-        }
+                        .child(div().min_w_0().truncate().child(self.quality_name(quality)))
+                        .when(active, |row| row.child("✓")),
+                );
+            }
+            pane("music-quality")
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(8.))
+                        .child(section_title(self.t("settings.musicSource.qualitySelect")))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(13.))
+                                .text_color(secondary)
+                                .child(selected_name),
+                        ),
+                )
+                .child(rows)
+                .when_some(selected_quality.clone(), |group, quality| {
+                    group.child(
+                        div()
+                            .px(px(4.))
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(secondary)
+                            .child(self.quality_description(&quality)),
+                    )
+                })
+        });
 
         // Global quality: what every source offers.
-        if !self.music_source_ui.options.is_empty() {
-            groups.push(
-                self.setting_group(
-                    "music-global-quality",
-                    Some(self.t("settings.musicSource.globalQuality")),
-                    narrow,
-                )
+        let global = (!self.music_source_ui.options.is_empty()).then(|| {
+            pane("music-global-quality")
+                .gap(px(10.))
+                .child(section_title(self.t("settings.musicSource.globalQuality")))
                 .child(Select::new(&self.music_source_ui.global).w_full())
-                .into_any_element(),
-            );
-        }
+        });
 
-        // The configuration as it stands.
-        let status = |label: String, value: String| {
+        let side = div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .map(|side| {
+                if two_columns {
+                    side.w(px(SIDE_COLUMN)).flex_shrink_0()
+                } else {
+                    side.w_full()
+                }
+            })
+            .children(quality)
+            .children(global);
+        let columns = div()
+            .flex()
+            .gap(px(12.))
+            .map(|row| {
+                if two_columns {
+                    row.items_stretch().child(sources.flex_1())
+                } else {
+                    row.flex_col().child(sources)
+                }
+            })
+            .child(side);
+
+        vec![
             div()
                 .flex()
-                .items_center()
-                .justify_between()
+                .flex_col()
                 .gap(px(12.))
-                .px(px(14.))
-                .py(px(10.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(color(mode, "--td-border-level-1-color"))
-                .bg(color(mode, "--td-bg-color-page"))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(secondary)
-                        .child(format!("{label}:")),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(primary)
-                        .child(value),
-                )
-        };
-        groups.push(
-            self.setting_group(
-                "music-status",
-                Some(self.t("settings.musicSource.configStatus")),
-                narrow,
-            )
-            .child(
-                div()
-                    .flex()
-                    .when(narrow, |row| row.flex_col())
-                    .gap(px(10.))
-                    .child(div().flex_1().child(status(
-                        self.t("settings.musicSource.musicSourceLabel"),
-                        selected_name,
-                    )))
-                    .child(
-                        div().flex_1().child(status(
-                            self.t("settings.musicSource.qualityLabel"),
-                            selected_quality
-                                .as_deref()
-                                .map(|q| self.quality_name(q))
-                                .unwrap_or_default(),
-                        )),
-                    ),
-            )
-            .into_any_element(),
-        );
-        groups
+                .pb(px(20.))
+                .child(summary)
+                .child(columns)
+                .into_any_element(),
+        ]
     }
 }

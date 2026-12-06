@@ -222,26 +222,23 @@ impl TagEditor {
 }
 
 impl Render for TagEditor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(parent) = self.parent.upgrade() else {
             return div().into_any_element();
         };
         let parent_view = parent.read(cx);
         let colors = parent_view.ui_colors();
         let english = parent_view.english;
-        let narrow = window.viewport_size().width <= px(768.);
         let parent = self.parent.clone();
         let mut header = div()
             .flex()
             .items_center()
             .gap(px(12.))
-            .when(narrow, |h| h.flex_col().items_start())
             .child(
                 Button::new("local-tags-back")
                     .label(i18n::text(english, "common.back"))
                     .ghost()
                     .disabled(self.busy)
-                    .when(narrow, |b| b.min_h(px(44.)).rounded(px(12.)))
                     .on_click(move |_, window, cx| {
                         let _ =
                             parent.update(cx, |this, cx| this.navigate_history(false, window, cx));
@@ -249,18 +246,14 @@ impl Render for TagEditor {
             )
             .child(
                 div()
-                    .text_size(px(if narrow {
-                        (f32::from(window.viewport_size().width) * 0.09).clamp(32., 41.6)
-                    } else {
-                        20.
-                    }))
+                    .text_size(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(i18n::text(english, "music.tagEditor.title")),
             );
         header = header.flex_shrink_0();
         let mut form = div()
             .w_full()
-            .max_w(px(if narrow { 768. } else { 600. }))
+            .max_w(px(600.))
             .flex()
             .flex_col()
             .gap(px(14.));
@@ -272,15 +265,11 @@ impl Render for TagEditor {
                     .gap(px(6.))
                     .child(
                         div()
-                            .text_size(px(if narrow { 14. } else { 13. }))
+                            .text_size(px(13.))
                             .text_color(color(colors, "--td-text-color-secondary"))
                             .child(i18n::text(english, &format!("music.tagEditor.{key}"))),
                     )
-                    .child(
-                        Input::new(&self.inputs[i])
-                            .disabled(self.busy || !self.loaded)
-                            .when(narrow, |input| input.min_h(px(44.))),
-                    ),
+                    .child(Input::new(&self.inputs[i]).disabled(self.busy || !self.loaded)),
             );
         }
         form = form.child(
@@ -296,7 +285,7 @@ impl Render for TagEditor {
                 )
                 .child(
                     div()
-                        .p(px(if narrow { 12. } else { 8. }))
+                        .p(px(8.))
                         .rounded(px(6.))
                         .bg(color(colors, "--td-bg-color-page"))
                         .text_size(px(12.))
@@ -325,7 +314,6 @@ impl Render for TagEditor {
                 .primary()
                 .disabled(self.busy || !self.loaded)
                 .mt(px(10.))
-                .when(narrow, |b| b.w_full().min_h(px(44.)).rounded(px(12.)))
                 .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
         );
         div()
@@ -334,16 +322,8 @@ impl Render for TagEditor {
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(if narrow {
-                (f32::from(window.viewport_size().width) * 0.04).clamp(16., 24.)
-            } else {
-                20.
-            }))
-            .pt(px(if narrow {
-                (f32::from(window.viewport_size().width) * 0.035).clamp(14., 22.)
-            } else {
-                20.
-            }))
+            .px(px(20.))
+            .pt(px(20.))
             .pb(px(20.))
             .flex()
             .flex_col()

@@ -114,26 +114,16 @@ impl Mio {
         window.open_dialog(cx, {
             let editor = editor.clone();
             move |dialog, window, _| {
-                let narrow = window.viewport_size().width <= px(768.);
                 let width = f32::from(window.viewport_size().width);
-                let gutter = (width * 0.04).clamp(16., 24.);
                 let cancel_editor = editor.clone();
                 dialog
-                    .w(px((width - if narrow { 2. * gutter } else { 32. })
-                        .min(if editing { 500. } else { 440. })))
+                    .w(px((width - 32.).min(if editing { 500. } else { 440. })))
                     .margin_top(
                         (window.viewport_size().height - px(if editing { 360. } else { 352. }))
                             .max(px(24.))
                             / 2.,
                     )
-                    .when(narrow && !editing, |dialog| dialog.bottom_offset(px(12.)))
-                    .rounded(px(if narrow && !editing {
-                        18.
-                    } else if editing {
-                        6.
-                    } else {
-                        22.
-                    }))
+                    .rounded(px(if editing { 6. } else { 22. }))
                     .p(px(0.))
                     .gap(px(0.))
                     .when(!editing, |dialog| {
@@ -141,18 +131,11 @@ impl Mio {
                             .bg(glass_dialog_bg(colors))
                             .border_color(glass_dialog_border(colors))
                     })
-                    .overlay_tint(if narrow && !editing {
-                        color(colors, "--mobile-scrim")
-                    } else {
-                        black().opacity(0.45)
-                    })
+                    .overlay_tint(black().opacity(0.45))
                     .when(cfg!(target_os = "macos") && !editing, |dialog| {
                         dialog
-                            .overlay_filter(
-                                if narrow { 12. } else { 8. },
-                                if narrow { 1.8 } else { 1.4 },
-                            )
-                            .surface_filter(6.56, 1.8, px(if narrow { 18. } else { 22. }))
+                            .overlay_filter(8., 1.4)
+                            .surface_filter(6.56, 1.8, px(22.))
                     })
                     .close_button(false)
                     .on_ok(|_, _, _| false)
@@ -245,7 +228,6 @@ impl PlaylistEditor {
 impl Render for PlaylistEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = self.id.is_some();
-        let narrow = window.viewport_size().width <= px(768.);
         let primary = color(self.colors, "--td-text-color-primary");
         let secondary = color(self.colors, "--td-text-color-secondary");
         let brand = color(self.colors, "--td-brand-color");
@@ -271,20 +253,8 @@ impl Render for PlaylistEditor {
         let mut name = Input::new(&self.name)
             .aria_label(self.t("music.songlist.playlistName"))
             .disabled(self.busy)
-            .min_h(px(if editing {
-                32.
-            } else if narrow {
-                44.
-            } else {
-                39.
-            }))
-            .max_h(px(if editing {
-                32.
-            } else if narrow {
-                44.
-            } else {
-                39.
-            }))
+            .min_h(px(if editing { 32. } else { 39. }))
+            .max_h(px(if editing { 32. } else { 39. }))
             .appearance(false)
             .border_1()
             .px(px(14.))
@@ -303,57 +273,32 @@ impl Render for PlaylistEditor {
                         inset: false,
                     }])
             })
-            .text_size(px(if narrow && !editing { 16. } else { 14. }));
+            .text_size(px(14.));
         if editing {
             name = name.cleanable(true);
         }
         div()
             .id("playlist-editor-content")
             .w_full()
-            .max_h(window.viewport_size().height * if narrow && !editing { 0.82 } else { 0.9 })
+            .max_h(window.viewport_size().height * 0.9)
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .p(px(if editing {
-                24.
-            } else if narrow {
-                16.
-            } else {
-                28.
-            }))
-            .when(narrow && !editing, |body| body.pt(px(12.)))
+            .p(px(if editing { 24. } else { 28. }))
             .text_color(primary)
             .font_weight(FontWeight::NORMAL)
-            .when(narrow && !editing, |body| {
-                body.child(
-                    div()
-                        .w(px(38.))
-                        .h(px(4.))
-                        .flex_shrink_0()
-                        .mx_auto()
-                        .mb(px(12.))
-                        .rounded_full()
-                        .bg(rgb(0x787880).opacity(0.36)),
-                )
-            })
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .mb(px(if editing {
-                        24.
-                    } else if narrow {
-                        16.
-                    } else {
-                        22.
-                    }))
+                    .mb(px(if editing { 24. } else { 22. }))
                     .when(!editing, |header| {
                         header.child(
                             div()
-                                .size(px(if narrow { 38. } else { 42. }))
+                                .size(px(42.))
                                 .flex_shrink_0()
-                                .rounded(px(if narrow { 12. } else { 13. }))
+                                .rounded(px(13.))
                                 .border_1()
                                 .border_color(primary.opacity(0.08))
                                 .bg(linear_gradient(
@@ -384,8 +329,8 @@ impl Render for PlaylistEditor {
                         gpui_kit::base::Button::new("close-playlist-editor")
                             .accessibility_label(self.t("common.titleBar.close"))
                             .disabled(self.busy)
-                            .size(px(if narrow && !editing { 44. } else { 30. }))
-                            .rounded(px(if narrow && !editing { 999. } else { 9. }))
+                            .size(px(30.))
+                            .rounded(px(9.))
                             .border_1()
                             .border_color(primary.opacity(0.08))
                             .bg(primary.opacity(0.03))
@@ -473,7 +418,7 @@ impl Render for PlaylistEditor {
                                         inset: false,
                                     }])
                             })
-                            .text_size(px(if narrow && !editing { 16. } else { 14. })),
+                            .text_size(px(14.)),
                     )
                     .when(editing, |field| {
                         field.child(
@@ -492,9 +437,8 @@ impl Render for PlaylistEditor {
                 div()
                     .flex()
                     .justify_end()
-                    .gap(px(if narrow && !editing { 8. } else { 10. }))
-                    .mt(px(if narrow && !editing { 20. } else { 24. }))
-                    .when(narrow && !editing, |footer| footer.flex_col_reverse())
+                    .gap(px(10.))
+                    .mt(px(24.))
                     .child(
                         Button::new("cancel-playlist-editor")
                             .label(self.t("common.cancel"))
@@ -503,12 +447,11 @@ impl Render for PlaylistEditor {
                             .border_1()
                             .border_color(primary.opacity(0.08))
                             .min_w(px(92.))
-                            .h(px(if narrow && !editing { 44. } else { 38. }))
+                            .h(px(38.))
                             .px(px(18.))
-                            .rounded(px(if narrow && !editing { 999. } else { 11. }))
+                            .rounded(px(11.))
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .when(narrow && !editing, |button| button.w_full())
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
@@ -523,12 +466,11 @@ impl Render for PlaylistEditor {
                             .custom(save_style)
                             .when(empty && !editing, |button| button.opacity(0.45))
                             .min_w(px(92.))
-                            .h(px(if narrow && !editing { 44. } else { 38. }))
+                            .h(px(38.))
                             .px(px(18.))
-                            .rounded(px(if narrow && !editing { 999. } else { 11. }))
+                            .rounded(px(11.))
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .when(narrow && !editing, |button| button.w_full())
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     ),
             )

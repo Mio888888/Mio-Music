@@ -89,31 +89,20 @@ impl Mio {
             }
         });
         window.open_dialog(cx, move |dialog, window, _cx| {
-            let narrow = window.viewport_size().width <= px(768.);
             let width = f32::from(window.viewport_size().width);
-            let gutter = (width * 0.04).clamp(16., 24.);
             let cancel = editor.clone();
             dialog
-                .w(px((width - if narrow { 2. * gutter } else { 32. })
-                    .min(if narrow { 440. } else { 500. })))
+                .w(px((width - 32.).min(500.)))
                 .margin_top((window.viewport_size().height - px(330.)).max(px(24.)) / 2.)
-                .when(narrow, |dialog| dialog.bottom_offset(px(12.)))
                 .rounded(px(22.))
                 .p(px(0.))
                 .gap(px(0.))
                 .bg(glass_dialog_bg(colors))
                 .border_color(glass_dialog_border(colors))
-                .overlay_tint(if narrow {
-                    color(colors, "--mobile-scrim")
-                } else {
-                    black().opacity(0.45)
-                })
+                .overlay_tint(black().opacity(0.45))
                 .when(cfg!(target_os = "macos"), |dialog| {
                     dialog
-                        .overlay_filter(
-                            if narrow { 12. } else { 8. },
-                            if narrow { 1.8 } else { 1.4 },
-                        )
+                        .overlay_filter(8., 1.4)
                         .surface_filter(6.56, 1.8, px(22.))
                 })
                 .close_button(false)
@@ -269,7 +258,6 @@ fn read_playlist(
 
 impl Render for NetworkImport {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = window.viewport_size().width <= px(768.);
         let primary = color(self.colors, "--td-text-color-primary");
         let secondary = color(self.colors, "--td-text-color-secondary");
         let brand = color(self.colors, "--td-brand-color");
@@ -293,7 +281,7 @@ impl Render for NetworkImport {
                     .accessibility_label(name.clone())
                     .disabled(self.busy)
                     .px(px(12.))
-                    .py(px(if narrow { 11. } else { 8. }))
+                    .py(px(8.))
                     .rounded(px(12.))
                     .border_1()
                     .border_color(if active {
@@ -335,8 +323,8 @@ impl Render for NetworkImport {
         let field = Input::new(&self.input)
             .appearance(false)
             .disabled(self.busy)
-            .min_h(px(if narrow { 44. } else { 40. }))
-            .max_h(px(if narrow { 44. } else { 40. }))
+            .min_h(px(40.))
+            .max_h(px(40.))
             .border_1()
             .rounded(px(11.))
             .border_color(if focused { brand } else { primary.opacity(0.1) })
@@ -348,7 +336,7 @@ impl Render for NetworkImport {
                 }),
             )
             .text_color(primary)
-            .text_size(px(if narrow { 16. } else { 14. }))
+            .text_size(px(14.))
             .px(px(14.))
             .flex_1()
             .min_w_0()
@@ -364,7 +352,7 @@ impl Render for NetworkImport {
 
         let button = Button::new("start-network-import")
             .custom(save)
-            .h(px(if narrow { 44. } else { 40. }))
+            .h(px(40.))
             .rounded(px(11.))
             .disabled(self.busy)
             .when(self.busy, |button| button.child(Spinner::new()))
@@ -416,29 +404,17 @@ impl Render for NetworkImport {
         });
 
         div()
-            .p(px(if narrow { 16. } else { 28. }))
-            .when(narrow, |root| root.pt(px(12.)))
+            .p(px(28.))
             .flex()
             .flex_col()
             .text_color(primary)
             .font_weight(FontWeight::NORMAL)
-            .when(narrow, |root| {
-                root.child(
-                    div()
-                        .w(px(38.))
-                        .h(px(4.))
-                        .mx_auto()
-                        .mb(px(12.))
-                        .rounded(px(999.))
-                        .bg(rgb(0x787880).opacity(0.36)),
-                )
-            })
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .mb(px(if narrow { 16. } else { 20. }))
+                    .mb(px(20.))
                     .child(
                         div()
                             .flex()
@@ -448,8 +424,8 @@ impl Render for NetworkImport {
                                 gpui_kit::base::Button::new("network-import-back")
                                     .accessibility_label(self.t("common.back"))
                                     .disabled(self.busy)
-                                    .size(px(if narrow { 44. } else { 30. }))
-                                    .rounded(px(if narrow { 12. } else { 9. }))
+                                    .size(px(30.))
+                                    .rounded(px(9.))
                                     .border_1()
                                     .border_color(primary.opacity(0.08))
                                     .bg(primary.opacity(0.03))
@@ -471,7 +447,7 @@ impl Render for NetworkImport {
                             )
                             .child(
                                 div()
-                                    .size(px(if narrow { 38. } else { 42. }))
+                                    .size(px(42.))
                                     .rounded(px(13.))
                                     .border_1()
                                     .border_color(primary.opacity(0.08))
@@ -496,8 +472,8 @@ impl Render for NetworkImport {
                         gpui_kit::base::Button::new("close-network-import")
                             .accessibility_label(self.t("common.titleBar.close"))
                             .disabled(self.busy)
-                            .size(px(if narrow { 44. } else { 30. }))
-                            .rounded(px(if narrow { 999. } else { 9. }))
+                            .size(px(30.))
+                            .rounded(px(9.))
                             .border_1()
                             .border_color(primary.opacity(0.08))
                             .bg(primary.opacity(0.03))
@@ -526,14 +502,7 @@ impl Render for NetworkImport {
                             .replace("{platform}", &platform_name),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .when(narrow, |row| row.flex_col())
-                    .child(field)
-                    .child(button),
-            )
+            .child(div().flex().gap(px(8.)).child(field).child(button))
             .children(outcome)
     }
 }

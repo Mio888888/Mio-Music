@@ -77,24 +77,21 @@ impl Mio {
         window.open_dialog(cx, {
             let content = dialog_entity.clone();
             move |dialog, window, _| {
-                let narrow = window.viewport_size().width <= px(768.);
                 let width = f32::from(window.viewport_size().width);
                 let busy = content.clone();
                 dialog
                     .w(px((width - 32.).min(500.)))
                     .margin_top(((window.viewport_size().height - px(560.)).max(px(24.))) / 2.)
-                    .rounded(px(if narrow { 18. } else { 22. }))
+                    .rounded(px(22.))
                     .p(px(0.))
                     .gap(px(0.))
                     .bg(glass_dialog_bg(colors))
                     .border_color(glass_dialog_border(colors))
                     .overlay_tint(black().opacity(0.45))
                     .when(cfg!(target_os = "macos"), |dialog| {
-                        dialog.overlay_filter(8., 1.4).surface_filter(
-                            6.56,
-                            1.8,
-                            px(if narrow { 18. } else { 22. }),
-                        )
+                        dialog
+                            .overlay_filter(8., 1.4)
+                            .surface_filter(6.56, 1.8, px(22.))
                     })
                     .close_button(false)
                     .on_ok(|_, _, _| false)
@@ -469,7 +466,6 @@ impl Render for BackupDialog {
         let success = color(colors, "--td-success-color");
         let error_color = color(colors, "--td-error-color");
         let busy = self.busy != Busy::Idle;
-        let narrow = window.viewport_size().width <= px(768.);
         let field_bg = color(colors, "--td-bg-color-component").opacity(0.5);
 
         let label = |text: String| {
@@ -484,12 +480,12 @@ impl Render for BackupDialog {
                 .disabled(busy)
                 .appearance(false)
                 .border_1()
-                .h(px(if narrow { 44. } else { 39. }))
+                .h(px(39.))
                 .px(px(14.))
                 .rounded(px(11.))
                 .bg(field_bg)
                 .border_color(primary.opacity(0.1))
-                .text_size(px(if narrow { 16. } else { 14. }));
+                .text_size(px(14.));
             if toggle {
                 input = input.mask_toggle();
             }
@@ -904,6 +900,7 @@ impl Render for BackupDialog {
                     )
                     .child(
                         Switch::new("backup-path-style")
+                            .color(crate::skin::glass::switch_on())
                             .checked(self.path_style)
                             .disabled(busy)
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {

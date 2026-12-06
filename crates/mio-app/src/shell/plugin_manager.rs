@@ -1,7 +1,8 @@
 //! Installed plugins, explicit selection, uninstall confirmation and selected plugin logs.
 use super::*;
+use crate::skin::glass;
 use gpui_kit::component::{
-    WindowExt, button::ButtonVariants, notification::Notification, switch::Switch,
+    Sizable, WindowExt, button::ButtonVariants, notification::Notification, switch::Switch,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -22,8 +23,6 @@ struct AddPlugin {
     english: bool,
     kind: Kind,
     method: Method,
-    /// Installing a music-list plugin: no Cran/LX kind, and the import goes to the list plugins.
-    list: bool,
 }
 
 /// One row of a list plugin's configuration form.
@@ -55,6 +54,11 @@ struct ConfirmUninstall {
     english: bool,
     name: String,
     id: String,
+    /// A music-list plugin, which also loses its configuration.
+    list: bool,
+    logo: String,
+    meta: Option<String>,
+    bundled: bool,
 }
 
 struct PluginLog {
@@ -72,16 +76,15 @@ fn dialog_options(
     window: &Window,
     max_width: f32,
 ) -> gpui_kit::component::dialog::Dialog {
-    let narrow = window.viewport_size().width <= px(768.);
     let width = f32::from(window.viewport_size().width);
     let gutter = (width * 0.04).clamp(16., 24.);
     dialog
         .w(px((width - 2. * gutter).min(max_width)))
         .margin_top(window.viewport_size().height * 0.15)
-        .rounded(px(if narrow { 22. } else { 6. }))
+        .rounded(px(6.))
         .p(px(0.))
         .gap(px(0.))
-        .bg(color(colors, "--td-bg-color-container"))
+        .bg(color(colors, "--mobile-glass-bg-strong"))
         .border_color(color(colors, "--td-border-level-1-color"))
         .overlay_tint(color(colors, "--td-mask-active"))
         .close_button(false)
@@ -111,65 +114,13 @@ impl Mio {
             english: self.english,
             kind: Kind::Cran,
             method: Method::Local,
-            list: false,
         });
         window.open_dialog(cx, move |dialog, window, _| {
             dialog_options(dialog, colors, window, 520.).child(content.clone())
         });
     }
 
-    /// The install dialog of music-list plugins: file or URL, no plugin kind to choose.
-    fn open_add_list_plugin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_dialog(cx) {
-            return;
-        }
-        let colors = self.ui_colors();
-        let parent = cx.weak_entity();
-        let content = cx.new(|_| AddPlugin {
-            parent,
-            colors,
-            english: self.english,
-            kind: Kind::Cran,
-            method: Method::Local,
-            list: true,
-        });
-        window.open_dialog(cx, move |dialog, window, _| {
-            dialog_options(dialog, colors, window, 520.).child(content.clone())
-        });
-    }
-
-    fn finish_list_install(
-        &mut self,
-        result: Result<crate::list_plugins::StoredListPlugin, String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.online_busy = false;
-        match result {
-            Ok(plugin) => {
-                window.push_notification(
-                    Notification::success(
-                        self.t("settings.plugin.installSuccess")
-                            .replace("{name}", plugin.title()),
-                    ),
-                    cx,
-                );
-                self.online_error = None;
-            }
-            Err(error) => {
-                window.push_notification(
-                    Notification::error(
-                        self.t("settings.plugin.installFailed")
-                            .replace("{msg}", &error),
-                    ),
-                    cx,
-                );
-            }
-        }
-        self.list_providers_changed(cx);
-    }
-
-    pub(super) fn import_list_plugin_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn import_list_plugin_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.online_busy {
             return;
         }
@@ -182,9 +133,9 @@ impl Mio {
             multiple: false,
             prompt: Some(
                 if self.english {
-                    "Install list plugin"
+                    "Import list plugin"
                 } else {
-                    "安装音乐列表插件"
+                    "导入音乐列表插件"
                 }
                 .into(),
             ),
@@ -215,31 +166,35 @@ impl Mio {
         .detach();
     }
 
-    pub(super) fn import_list_plugin_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.online_busy {
-            return;
+    pub(super) fn finish_list_install(
+        &mut self,
+        result: Result<crate::list_plugins::StoredListPlugin, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.online_busy = false;
+        match result {
+            Ok(plugin) => {
+                window.push_notification(
+                    Notification::success(
+                        self.t("settings.plugin.installSuccess")
+                            .replace("{name}", plugin.title()),
+                    ),
+                    cx,
+                );
+                self.online_error = None;
+            }
+            Err(error) => {
+                window.push_notification(
+                    Notification::error(
+                        self.t("settings.plugin.installFailed")
+                            .replace("{msg}", &error),
+                    ),
+                    cx,
+                );
+            }
         }
-        let Some(store) = self.store.clone() else {
-            return;
-        };
-        let url = self.plugin_url.read(cx).value().trim().to_string();
-        if url.is_empty() {
-            return;
-        }
-        self.plugin_url
-            .update(cx, |field, cx| field.set_value("", window, cx));
-        self.online_busy = true;
-        cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { crate::list_plugins::import_url(&store, &url) });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.finish_list_install(result, window, cx)
-            });
-        })
-        .detach();
+        self.list_providers_changed(cx);
     }
 
     pub(super) fn refresh_installed_plugins(&mut self) {
@@ -255,28 +210,62 @@ impl Mio {
     }
 
     fn open_uninstall_confirm(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(name) = self
-            .installed_plugins
-            .iter()
-            .find(|p| p.id == id)
-            .map(|p| p.name.clone())
-        else {
+        let Some(plugin) = self.installed_plugins.iter().find(|p| p.id == id) else {
             return;
         };
+        let subject = ConfirmUninstall {
+            parent: cx.weak_entity(),
+            colors: self.ui_colors(),
+            english: self.english,
+            name: plugin.name.clone(),
+            id,
+            list: false,
+            logo: String::new(),
+            meta: card_meta(&plugin.version, &plugin.author),
+            bundled: false,
+        };
+        self.confirm_uninstall(subject, window, cx);
+    }
+
+    fn open_list_uninstall_confirm(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(plugin) = self.list_plugins.iter().find(|p| p.id == id) else {
+            return;
+        };
+        let subject = ConfirmUninstall {
+            parent: cx.weak_entity(),
+            colors: self.ui_colors(),
+            english: self.english,
+            name: plugin.title().to_owned(),
+            id,
+            list: true,
+            logo: plugin.icon.clone(),
+            meta: card_meta(&plugin.version, &plugin.author),
+            bundled: plugin.bundled(),
+        };
+        self.confirm_uninstall(subject, window, cx);
+    }
+
+    fn confirm_uninstall(
+        &mut self,
+        subject: ConfirmUninstall,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.online_busy || window.has_active_dialog(cx) {
             return;
         }
-        let colors = self.ui_colors();
-        let parent = cx.weak_entity();
-        let content = cx.new(|_| ConfirmUninstall {
-            parent,
-            colors,
-            english: self.english,
-            name,
-            id,
-        });
+        let colors = subject.colors;
+        let content = cx.new(|_| subject);
         window.open_dialog(cx, move |dialog, window, _| {
-            dialog_options(dialog, colors, window, 480.).child(content.clone())
+            dialog_options(dialog, colors, window, 400.)
+                .rounded(px(24.))
+                .border_color(glass::overlay_border())
+                .child(content.clone())
         });
     }
 
@@ -507,7 +496,7 @@ impl Mio {
     }
 
     /// Lists, discovery and singer pages read the providers again after a list plugin changed.
-    fn list_providers_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn list_providers_changed(&mut self, cx: &mut Context<Self>) {
         self.refresh_installed_plugins();
         self.sync_virtual_online(cx);
         self.invalidate_online_search();
@@ -765,421 +754,394 @@ impl Mio {
     }
 
     /// Installed external music-list plugins, with enable/uninstall controls.
-    fn list_plugin_group(&mut self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn list_plugin_group(&mut self, columns: usize, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.ui_colors();
         let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
         let en = self.english;
         let busy = self.online_busy;
         let tr = move |zh: &str, en_text: &str| if en { en_text } else { zh }.to_string();
-        let tag = |text: String, fill: Hsla, text_color: Hsla| {
-            div()
-                .px(px(8.))
-                .py(px(1.))
-                .rounded(px(10.))
-                .text_size(px(12.))
-                .bg(fill)
-                .text_color(text_color)
-                .child(text)
-        };
-        let mut group = self
-            .setting_group("list-plugin-settings", None, narrow)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .mb(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(if narrow { 16. } else { 18. }))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr("音乐列表插件", "Music list plugins")),
-                    )
-                    .child(
-                        Button::new("list-plugin-add")
-                            .label(tr("安装列表插件", "Install list plugin"))
-                            .primary()
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_add_list_plugin(window, cx)
-                            })),
-                    ),
-            );
+        let sources = self.plugin_sources.show;
+        let header = section_header(
+            tr("音乐列表插件", "Music list plugins"),
+            self.list_plugins.len(),
+            secondary,
+        )
+        .child(self.page_tabs(
+            &self.pills.list_plugins,
+            [
+                ("list-plugin-tab-installed", "settings.plugin.installedTab"),
+                ("list-plugin-tab-sources", "settings.plugin.sourcesTab"),
+            ],
+            sources,
+            |this, sources, _, cx| this.show_plugin_sources(sources, cx),
+            cx,
+        ));
+        let mut cards = Vec::new();
         for plugin in self.list_plugins.clone() {
             let enabled = plugin.enabled;
-            // Bundled plugins are always installed; they are switched off, not removed.
             let bundled = plugin.bundled();
             // Without its required fields (a server address) a plugin offers no sources yet.
             let waiting = enabled && !plugin.configured();
             let toggle_id = plugin.id.clone();
             let remove_id = plugin.id.clone();
-            let sources: Vec<String> = plugin.sources.iter().map(|s| s.name.clone()).collect();
-            let (state_fill, state_text) = if enabled && !waiting {
-                (
-                    color(mode, "--td-brand-color"),
-                    color(mode, "--td-text-color-anti"),
-                )
-            } else {
-                (color(mode, "--td-bg-color-component"), primary)
+            let title = plugin.title().to_owned();
+            // A single source named like the plugin only repeats the title.
+            let sources: Vec<String> = match &plugin.sources[..] {
+                [only] if title.contains(&only.name) => Vec::new(),
+                all => all.iter().map(|s| s.name.clone()).collect(),
             };
-            group = group.child(
-                div()
-                    .p(px(16.))
-                    .mb(px(8.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(color(mode, "--td-border-level-1-color"))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(primary)
-                                    .child(plugin.title().to_owned()),
-                            )
-                            .when(!plugin.version.is_empty(), |row| {
-                                row.child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(secondary)
-                                        .child(format!("v{}", plugin.version)),
-                                )
-                            })
-                            .when(bundled, |row| {
-                                row.child(tag(
-                                    tr("内置", "Built-in"),
-                                    color(mode, "--td-bg-color-component"),
-                                    secondary,
+            let meta = [
+                (!plugin.version.is_empty()).then(|| format!("v{}", plugin.version)),
+                (!plugin.author.is_empty()).then(|| plugin.author.clone()),
+                (!enabled).then(|| tr("已停用", "Disabled")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+
+            let head = div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(!enabled, |head| head.opacity(0.6))
+                        .child(card_head(
+                            &plugin.icon,
+                            title,
+                            (!meta.is_empty()).then_some(meta),
+                            bundled.then(|| tr("内置", "Built-in")),
+                            div().when(waiting, |slot| {
+                                slot.child(status_pill(
+                                    tr("待配置", "Needs setup"),
+                                    Some(rgb(0xffd28c).into()),
                                 ))
-                            })
-                            .child(tag(
-                                if waiting {
-                                    tr("待配置", "Needs setup")
-                                } else if enabled {
-                                    tr("已启用", "Enabled")
-                                } else {
-                                    tr("已停用", "Disabled")
-                                },
-                                state_fill,
-                                state_text,
-                            )),
-                    )
-                    .when(!plugin.description.is_empty(), |card| {
-                        card.child(
-                            div()
-                                .text_size(px(13.))
-                                .line_height(px(20.))
-                                .text_color(secondary)
-                                .child(plugin.description.clone()),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .children(sources.into_iter().map(|source| {
-                                tag(source, color(mode, "--td-bg-color-component"), primary)
-                            })),
-                    )
-                    .when(plugin.can_play || plugin.can_download, |card| {
-                        let mut row = div().flex().flex_wrap().gap(px(16.)).items_center();
-                        if plugin.can_play {
-                            let id = plugin.id.clone();
-                            row = row.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(
-                                        Switch::new(SharedString::from(format!(
-                                            "list-plugin-play-{}",
-                                            plugin.id
-                                        )))
-                                        .checked(plugin.provide_play)
-                                        .disabled(busy)
-                                        .on_click(
-                                            cx.listener(move |this, checked: &bool, window, cx| {
-                                                this.set_list_plugin_provide(
-                                                    id.clone(),
-                                                    Some(*checked),
-                                                    None,
-                                                    window,
-                                                    cx,
-                                                )
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(primary)
-                                            .child(tr("由本插件提供播放", "Provide playback")),
-                                    ),
-                            );
-                        }
-                        if plugin.can_download {
-                            let id = plugin.id.clone();
-                            row = row.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(
-                                        Switch::new(SharedString::from(format!(
-                                            "list-plugin-download-{}",
-                                            plugin.id
-                                        )))
-                                        .checked(plugin.provide_download)
-                                        .disabled(busy)
-                                        .on_click(
-                                            cx.listener(move |this, checked: &bool, window, cx| {
-                                                this.set_list_plugin_provide(
-                                                    id.clone(),
-                                                    None,
-                                                    Some(*checked),
-                                                    window,
-                                                    cx,
-                                                )
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(primary)
-                                            .child(tr("由本插件提供下载", "Provide downloads")),
-                                    ),
-                            );
-                        }
-                        card.child(row)
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .pt(px(4.))
-                            .when(!plugin.config_schema.is_empty(), |row| {
-                                let id = plugin.id.clone();
-                                row.child(
-                                    Button::new(SharedString::from(format!(
-                                        "list-plugin-config-{}",
-                                        plugin.id
-                                    )))
-                                    .label(tr("配置", "Configure"))
-                                    .primary()
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_list_plugin_config(id.clone(), window, cx)
-                                    })),
-                                )
-                            })
-                            .when(
-                                plugin
-                                    .sources
-                                    .iter()
-                                    .any(|s| s.capabilities.iter().any(|c| c == "userPlaylists")),
-                                |row| {
-                                    row.child(
-                                        Button::new(SharedString::from(format!(
-                                            "list-plugin-import-{}",
-                                            plugin.id
-                                        )))
-                                        .label(tr("导入歌单", "Import playlists"))
-                                        .outline()
-                                        .disabled(busy || !enabled)
-                                        .on_click(
-                                            cx.listener({
-                                                let id = plugin.id.clone();
-                                                move |this, _, window, cx| {
-                                                    this.open_plugin_playlists(
-                                                        id.clone(),
-                                                        window,
-                                                        cx,
-                                                    )
-                                                }
-                                            }),
-                                        ),
-                                    )
-                                },
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!(
-                                    "list-plugin-toggle-{}",
-                                    plugin.id
-                                )))
-                                .label(if enabled {
-                                    tr("停用", "Disable")
-                                } else {
-                                    tr("启用", "Enable")
-                                })
-                                .outline()
-                                .disabled(busy)
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.toggle_list_plugin(
-                                            toggle_id.clone(),
-                                            !enabled,
-                                            window,
-                                            cx,
-                                        )
-                                    },
-                                )),
-                            )
-                            .when(!bundled, |row| {
-                                row.child(
-                                    Button::new(SharedString::from(format!(
-                                        "list-plugin-remove-{}",
-                                        plugin.id
-                                    )))
-                                    .label(tr("卸载", "Uninstall"))
-                                    .outline()
-                                    .danger()
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.uninstall_list_plugin(remove_id.clone(), window, cx)
-                                    })),
-                                )
                             }),
-                    ),
-            );
-        }
-        if self.list_plugins.is_empty() {
-            // The same empty state as the playback plugins above.
-            group = group.child(
+                            secondary,
+                        )),
+                )
+                .child(
+                    Switch::new(SharedString::from(format!(
+                        "list-plugin-toggle-{}",
+                        plugin.id
+                    )))
+                    .color(glass::switch_on())
+                    .checked(enabled)
+                    .disabled(busy)
+                    .tooltip(if enabled {
+                        tr("停用", "Disable")
+                    } else {
+                        tr("启用", "Enable")
+                    })
+                    .on_click(cx.listener(
+                        move |this, checked: &bool, window, cx| {
+                            this.toggle_list_plugin(toggle_id.clone(), *checked, window, cx)
+                        },
+                    )),
+                );
+
+            // What the plugin may provide: one inset strip, a switch to each half.
+            let provides = (plugin.can_play || plugin.can_download).then(|| {
+                let provide = |label: String, control: Switch| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(div().min_w_0().truncate().text_size(px(13.)).child(label))
+                        .child(control)
+                };
+                let mut strip = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(20.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(14.))
+                    .bg(white().opacity(0.07));
+                if plugin.can_play {
+                    let id = plugin.id.clone();
+                    strip = strip.child(provide(
+                        tr("由本插件提供播放", "Provide playback"),
+                        Switch::new(SharedString::from(format!(
+                            "list-plugin-play-{}",
+                            plugin.id
+                        )))
+                        .color(glass::switch_on())
+                        .checked(plugin.provide_play)
+                        .disabled(busy)
+                        .on_click(cx.listener(
+                            move |this, checked: &bool, window, cx| {
+                                this.set_list_plugin_provide(
+                                    id.clone(),
+                                    Some(*checked),
+                                    None,
+                                    window,
+                                    cx,
+                                )
+                            },
+                        )),
+                    ));
+                }
+                if plugin.can_download {
+                    let id = plugin.id.clone();
+                    strip = strip.child(provide(
+                        tr("由本插件提供下载", "Provide downloads"),
+                        Switch::new(SharedString::from(format!(
+                            "list-plugin-download-{}",
+                            plugin.id
+                        )))
+                        .color(glass::switch_on())
+                        .checked(plugin.provide_download)
+                        .disabled(busy)
+                        .on_click(cx.listener(
+                            move |this, checked: &bool, window, cx| {
+                                this.set_list_plugin_provide(
+                                    id.clone(),
+                                    None,
+                                    Some(*checked),
+                                    window,
+                                    cx,
+                                )
+                            },
+                        )),
+                    ));
+                }
+                strip
+            });
+
+            let configurable = !plugin.config_schema.is_empty();
+            let imports = plugin
+                .sources
+                .iter()
+                .any(|s| s.capabilities.iter().any(|c| c == "userPlaylists"));
+            let actions = card_footer()
+                .when(configurable, |row| {
+                    let id = plugin.id.clone();
+                    let button = Button::new(SharedString::from(format!(
+                        "list-plugin-config-{}",
+                        plugin.id
+                    )))
+                    .label(tr("配置", "Configure"))
+                    .small()
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_list_plugin_config(id.clone(), window, cx)
+                    }));
+                    // It stands out only while the plugin is waiting for it.
+                    row.child(if waiting {
+                        button.primary()
+                    } else {
+                        button.outline()
+                    })
+                })
+                .when(imports, |row| {
+                    row.child(
+                        Button::new(SharedString::from(format!(
+                            "list-plugin-import-{}",
+                            plugin.id
+                        )))
+                        .label(tr("导入歌单", "Import playlists"))
+                        .outline()
+                        .small()
+                        .disabled(busy || !enabled)
+                        .on_click(cx.listener({
+                            let id = plugin.id.clone();
+                            move |this, _, window, cx| {
+                                this.open_plugin_playlists(id.clone(), window, cx)
+                            }
+                        })),
+                    )
+                })
+                .child(div().flex_1())
+                .child(
+                    Button::new(SharedString::from(format!(
+                        "list-plugin-remove-{}",
+                        plugin.id
+                    )))
+                    .label(tr("卸载", "Uninstall"))
+                    .outline()
+                    .danger()
+                    .small()
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_list_uninstall_confirm(remove_id.clone(), window, cx)
+                    })),
+                );
+
+            let card = plugin_card(
+                SharedString::from(format!("list-plugin-card-{}", plugin.id)),
+                enabled && !waiting,
+            )
+            .gap(px(12.))
+            .child(head)
+            .when(!plugin.description.is_empty(), |card| {
+                card.child(
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(20.))
+                        .text_color(secondary)
+                        .when(!enabled, |text| text.opacity(0.6))
+                        .child(plugin.description.clone()),
+                )
+            })
+            .when(!sources.is_empty(), |card| {
+                card.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .children(sources.into_iter().map(|source| chip(source, primary))),
+                )
+            })
+            // Pinned to the bottom, so cards of a row line up however long their text is.
+            .child(
                 div()
-                    .py(px(32.))
+                    .mt_auto()
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(primary)
-                            .child(tr("暂无列表插件", "No list plugins")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(secondary)
-                            .text_center()
-                            .child(tr(
-                                "点击右上角“安装列表插件”，从文件或 URL 安装",
-                                "Use \"Install list plugin\" to install from a file or URL",
-                            )),
-                    ),
+                    .gap(px(12.))
+                    .children(provides)
+                    .child(actions),
             );
+            cards.push(card);
         }
-        group.into_any_element()
+        let body = if sources {
+            self.plugin_source_view(columns, cx).into_any_element()
+        } else if cards.is_empty() {
+            state_block(
+                "list-plugin-empty",
+                tr("暂无列表插件", "No list plugins"),
+                Some(tr(
+                    "从上方导入文件，或在“插件源”中选择插件安装",
+                    "Import a file above, or install one from the Sources tab",
+                )),
+                primary,
+                secondary,
+            )
+            .into_any_element()
+        } else {
+            card_grid(cards, columns).into_any_element()
+        };
+        // The installed tab starts with the way in for a script on disk.
+        let import = (!sources).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(20.))
+                .border_1()
+                .border_color(white().opacity(0.18))
+                .bg(glass::panel_fill(false))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .text_color(secondary)
+                        .child(tr(
+                            "支持本地的音乐列表插件脚本（.js）。插件脚本可以访问网络，请只导入可信的文件。",
+                            "Music list plugin scripts (.js) on this computer. Plugin scripts can use the network, so only import files you trust.",
+                        )),
+                )
+                .child(
+                    Button::new("list-plugin-import-file")
+                        .label(tr("从文件导入", "Import from file"))
+                        .primary()
+                        .small()
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.import_list_plugin_file(window, cx)
+                        })),
+                )
+        });
+        div()
+            .id("list-plugin-settings")
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .pb(px(20.))
+            .child(header)
+            .children(import)
+            .child(body)
+            .into_any_element()
     }
 
     pub(super) fn plugin_groups(
         &mut self,
-        narrow: bool,
+        columns: usize,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mode = self.ui_colors();
         let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
-        let brand = color(mode, "--td-brand-color");
         let busy = self.online_busy;
-        let header = div()
+        let header = section_header(
+            self.t("settings.plugin.playbackTitle"),
+            self.installed_plugins.len(),
+            secondary,
+        )
+        .child(
+            Button::new("plugin-add")
+                .label(self.t("settings.plugin.addPlugin"))
+                .primary()
+                .small()
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, window, cx| this.open_add_plugin(window, cx))),
+        )
+        .child(
+            Button::new("plugin-refresh")
+                .label(self.t("common.refresh"))
+                .outline()
+                .small()
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| this.refresh_online_plugin(cx))),
+        );
+        let mut group = div()
+            .id("plugin-settings")
             .flex()
-            .items_center()
-            .justify_between()
-            .flex_wrap()
-            .gap(px(8.))
-            .mb(px(16.))
-            .child(
-                div()
-                    .text_size(px(if narrow { 16. } else { 18. }))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t("settings.plugin.title")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("plugin-add")
-                            .label(self.t("settings.plugin.addPlugin"))
-                            .primary()
-                            .disabled(busy)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.open_add_plugin(window, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("plugin-refresh")
-                            .label(self.t("common.refresh"))
-                            .outline()
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh_online_plugin(cx))),
-                    ),
-            );
-        let mut group = self
-            .setting_group("plugin-settings", None, narrow)
+            .flex_col()
+            .gap(px(10.))
+            .mb(px(18.))
             .child(header);
-
-        let state_block = |title: String, hint: Option<String>, tone: Hsla| {
-            div()
-                .py(px(32.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tone)
-                        .child(title),
-                )
-                .children(hint.map(|hint| {
-                    div()
-                        .text_size(px(13.))
-                        .text_color(secondary)
-                        .text_center()
-                        .child(hint)
-                }))
-        };
 
         if busy && self.installed_plugins.is_empty() {
             group = group.child(state_block(
+                "plugin-loading",
                 self.t("settings.plugin.loading"),
                 None,
+                secondary,
                 secondary,
             ));
         } else if let (true, Some(error)) = (self.installed_plugins.is_empty(), &self.online_error)
         {
             group = group.child(
                 state_block(
+                    "plugin-load-error",
                     self.t("settings.plugin.loadError"),
                     Some(error.clone()),
                     color(mode, "--td-error-color"),
+                    secondary,
                 )
                 .child(
                     Button::new("plugin-retry")
                         .label(self.t("common.retry"))
                         .outline()
+                        .small()
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_online_plugin(cx))),
                 ),
             );
         } else if !self.installed_plugins.is_empty() {
+            let mut cards = Vec::new();
             for plugin in self.installed_plugins.clone() {
                 let active = self.online.as_ref().is_some_and(|o| o.id == plugin.id);
                 let log_id = plugin.id.clone();
@@ -1196,145 +1158,119 @@ impl Mio {
                 } else {
                     plugin.description.clone()
                 };
-                let tag = |text: String, fill: Hsla, text_color: Hsla| {
-                    div()
-                        .px(px(8.))
-                        .py(px(1.))
-                        .rounded(px(10.))
-                        .text_size(px(12.))
-                        .bg(fill)
-                        .text_color(text_color)
-                        .child(text)
-                };
-                group = group.child(
-                    div()
-                        .p(px(16.))
-                        .rounded(px(8.))
-                        .border_1()
-                        .border_color(color(mode, "--td-brand-color-3"))
-                        .bg(color(mode, "--td-brand-color-1"))
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(
+                let meta = [
+                    (!plugin.version.is_empty()).then(|| format!("v{}", plugin.version)),
+                    (!plugin.author.is_empty()).then(|| {
+                        self.t("settings.plugin.author")
+                            .replace("{name}", &plugin.author)
+                    }),
+                ];
+                let meta = meta.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                let status = div().when(active, |status| {
+                    status.child(status_pill(
+                        self.t("settings.plugin.currentUsing"),
+                        Some(rgb(glass::GREEN).into()),
+                    ))
+                });
+                cards.push(
+                    plugin_card(
+                        SharedString::from(format!("plugin-card-{}", plugin.id)),
+                        active,
+                    )
+                    .child(card_head(
+                        "",
+                        plugin.name.clone(),
+                        (!meta.is_empty()).then_some(meta),
+                        None,
+                        status,
+                        secondary,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(20.))
+                            .text_color(secondary)
+                            .child(description),
+                    )
+                    .when(!sources.is_empty(), |card| {
+                        card.child(
                             div()
                                 .flex()
                                 .items_center()
                                 .flex_wrap()
-                                .gap(px(8.))
+                                .gap(px(6.))
                                 .child(
                                     div()
-                                        .text_size(px(16.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(primary)
-                                        .child(plugin.name.clone()),
+                                        .text_size(px(12.))
+                                        .text_color(secondary)
+                                        .child(self.t("settings.plugin.supportedSources")),
                                 )
-                                .when(!plugin.version.is_empty(), |row| {
-                                    row.child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .text_color(secondary)
-                                            .child(format!("v{}", plugin.version)),
-                                    )
-                                })
-                                .when(active, |row| {
-                                    row.child(tag(
-                                        self.t("settings.plugin.currentUsing"),
-                                        brand,
-                                        color(mode, "--td-text-color-anti"),
-                                    ))
-                                }),
+                                .children(sources.into_iter().map(|source| chip(source, primary))),
                         )
-                        .when(!plugin.author.is_empty(), |card| {
-                            card.child(
-                                div().text_size(px(13.)).text_color(secondary).child(
-                                    self.t("settings.plugin.author")
-                                        .replace("{name}", &plugin.author),
-                                ),
-                            )
-                        })
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .line_height(px(20.))
-                                .text_color(secondary)
-                                .child(description),
-                        )
-                        .when(!sources.is_empty(), |card| {
-                            card.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .flex_wrap()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(secondary)
-                                            .child(self.t("settings.plugin.supportedSources")),
-                                    )
-                                    .children(sources.into_iter().map(|source| {
-                                        tag(source, color(mode, "--td-bg-color-component"), primary)
-                                    })),
-                            )
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .pt(px(4.))
-                                .when(!active, |row| {
-                                    row.child(
-                                        Button::new(SharedString::from(format!(
-                                            "plugin-use-{}",
-                                            plugin.id
-                                        )))
-                                        .label(self.t("settings.plugin.use"))
-                                        .primary()
-                                        .disabled(busy)
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.activate_online_plugin(activate_id.clone(), cx)
-                                            }),
-                                        ),
-                                    )
-                                })
-                                .child(
+                    })
+                    .child(
+                        card_actions()
+                            .when(!active, |row| {
+                                row.child(
                                     Button::new(SharedString::from(format!(
-                                        "plugin-logs-{}",
+                                        "plugin-use-{}",
                                         plugin.id
                                     )))
-                                    .label(self.t("settings.plugin.logs"))
-                                    .outline()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_plugin_log(log_id.clone(), window, cx)
-                                    })),
-                                )
-                                .child(
-                                    Button::new(SharedString::from(format!(
-                                        "plugin-uninstall-{}",
-                                        plugin.id
-                                    )))
-                                    .label(self.t("settings.plugin.uninstall"))
-                                    .outline()
-                                    .danger()
+                                    .label(self.t("settings.plugin.use"))
+                                    .primary()
+                                    .small()
                                     .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.activate_online_plugin(activate_id.clone(), cx)
+                                    })),
+                                )
+                            })
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "plugin-logs-{}",
+                                    plugin.id
+                                )))
+                                .label(self.t("settings.plugin.logs"))
+                                .outline()
+                                .small()
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.open_plugin_log(log_id.clone(), window, cx)
+                                    },
+                                )),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "plugin-uninstall-{}",
+                                    plugin.id
+                                )))
+                                .label(self.t("settings.plugin.uninstall"))
+                                .outline()
+                                .danger()
+                                .small()
+                                .disabled(busy)
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
                                         this.open_uninstall_confirm(
                                             uninstall_id.clone(),
                                             window,
                                             cx,
                                         )
-                                    })),
-                                ),
-                        ),
+                                    },
+                                )),
+                            ),
+                    ),
                 );
             }
+            group = group.child(card_grid(cards, columns));
         } else {
             group = group.child(state_block(
+                "plugin-empty",
                 self.t("settings.plugin.noPlugins"),
                 Some(self.t("settings.plugin.noPluginsHint")),
                 primary,
+                secondary,
             ));
         }
         if !self.installed_plugins.is_empty()
@@ -1342,13 +1278,247 @@ impl Mio {
         {
             group = group.child(
                 div()
-                    .mt(px(12.))
                     .text_color(color(mode, "--td-error-color"))
                     .child(error.clone()),
             );
         }
-        vec![group.into_any_element(), self.list_plugin_group(narrow, cx)]
+        vec![
+            group.into_any_element(),
+            self.list_plugin_group(columns, cx),
+        ]
     }
+}
+
+/// A section's name and how many plugins it holds, with its actions after them on the right.
+fn section_header(title: String, count: usize, secondary: Hsla) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(8.))
+        .px(px(4.))
+        .child(
+            div()
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .when(count > 0, |header| {
+            header.child(
+                div()
+                    .px(px(8.))
+                    .rounded_full()
+                    .bg(white().opacity(0.10))
+                    .text_size(px(12.))
+                    .text_color(secondary)
+                    .child(count.to_string()),
+            )
+        })
+        .child(div().flex_1())
+}
+
+/// A pane for one plugin; the one that is working is lit.
+pub(super) fn plugin_card(id: SharedString, lit: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .p(px(16.))
+        .rounded(px(20.))
+        .border_1()
+        .border_color(white().opacity(if lit { 0.38 } else { 0.18 }))
+        .bg(glass::panel_fill(false))
+        .shadow(glass::panel_shadow())
+}
+
+/// `v1.2.0 · author`, whichever of the two the plugin declares.
+fn card_meta(version: &str, author: &str) -> Option<String> {
+    let parts: Vec<String> = [
+        (!version.is_empty()).then(|| format!("v{version}")),
+        (!author.is_empty()).then(|| author.to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Logo (the initial when there is none), name over version and author, and the state at
+/// the right.
+pub(super) fn card_head(
+    logo: &str,
+    name: String,
+    meta: Option<String>,
+    tag: Option<String>,
+    status: impl IntoElement,
+    secondary: Hsla,
+) -> Div {
+    let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+    let logo = super::online_discovery::plugin_logo(logo);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            div()
+                .size(px(40.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .map(|tile| match logo {
+                    Some(logo) => tile.child(logo.size_full().rounded(px(13.))),
+                    None => tile
+                        .rounded(px(13.))
+                        .border_1()
+                        .border_color(white().opacity(0.24))
+                        .bg(white().opacity(0.12))
+                        .text_size(px(17.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(initial),
+                }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(name),
+                        )
+                        .when_some(tag, |row, tag| {
+                            row.child(chip(tag, secondary).flex_shrink_0())
+                        }),
+                )
+                .when_some(meta, |column, meta| {
+                    column.child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(secondary)
+                            .child(meta),
+                    )
+                }),
+        )
+        .child(div().flex_shrink_0().child(status))
+}
+
+/// A state with its coloured dot; no dot for one that is switched off.
+pub(super) fn status_pill(text: String, dot: Option<Hsla>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(10.))
+        .py(px(1.))
+        .rounded_full()
+        .border_1()
+        .border_color(white().opacity(0.20))
+        .bg(white().opacity(0.08))
+        .text_size(px(12.))
+        .when(dot.is_none(), |pill| pill.opacity(0.65))
+        .when_some(dot, |pill, dot| {
+            pill.child(div().size(px(7.)).rounded_full().bg(dot))
+        })
+        .child(text)
+}
+
+pub(super) fn chip(text: String, text_color: Hsla) -> Div {
+    div()
+        .px(px(9.))
+        .py(px(1.))
+        .rounded_full()
+        .bg(white().opacity(0.10))
+        .text_size(px(12.))
+        .text_color(text_color)
+        .child(text)
+}
+
+/// The buttons at the foot of a card, however tall its neighbours make it.
+pub(super) fn card_actions() -> Div {
+    div()
+        .mt_auto()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+}
+
+/// The actions of a list plugin's card, under a hairline.
+pub(super) fn card_footer() -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .pt(px(12.))
+        .border_t_1()
+        .border_color(white().opacity(0.14))
+}
+
+/// Rows of equally wide, equally tall cards.
+pub(super) fn card_grid(cards: Vec<Stateful<Div>>, columns: usize) -> Div {
+    let mut grid = div().flex().flex_col().gap(px(12.));
+    let mut cards = cards.into_iter().peekable();
+    while cards.peek().is_some() {
+        let mut row = div().flex().items_stretch().gap(px(12.));
+        for _ in 0..columns {
+            row = match cards.next() {
+                Some(card) => row.child(card),
+                // Keeps the last row's cards as wide as the others.
+                None => row.child(div().flex_1().min_w_0()),
+            };
+        }
+        grid = grid.child(row);
+    }
+    grid
+}
+
+/// What stands where there are no cards: loading, an error or nothing installed.
+pub(super) fn state_block(
+    id: &'static str,
+    title: String,
+    hint: Option<String>,
+    tone: Hsla,
+    secondary: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(6.))
+        .py(px(22.))
+        .px(px(16.))
+        .rounded(px(20.))
+        .border_1()
+        .border_color(white().opacity(0.18))
+        .bg(glass::panel_fill(false))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tone)
+                .child(title),
+        )
+        .children(hint.map(|hint| {
+            div()
+                .text_size(px(13.))
+                .text_color(secondary)
+                .text_center()
+                .child(hint)
+        }))
 }
 
 fn radio(
@@ -1380,14 +1550,7 @@ impl AddPlugin {
         match method {
             Method::Local => {
                 window.close_dialog(cx);
-                let list = self.list;
-                parent.update(cx, |parent, cx| {
-                    if list {
-                        parent.import_list_plugin_file(window, cx)
-                    } else {
-                        parent.import_online_plugin(window, cx)
-                    }
-                });
+                parent.update(cx, |parent, cx| parent.import_online_plugin(window, cx));
             }
             Method::Online => {
                 let url = parent
@@ -1412,14 +1575,7 @@ impl AddPlugin {
                     return;
                 }
                 window.close_dialog(cx);
-                let list = self.list;
-                parent.update(cx, |parent, cx| {
-                    if list {
-                        parent.import_list_plugin_url(window, cx)
-                    } else {
-                        parent.import_online_url(window, cx)
-                    }
-                });
+                parent.update(cx, |parent, cx| parent.import_online_url(window, cx));
             }
         }
     }
@@ -1454,47 +1610,37 @@ impl Render for AddPlugin {
                 div()
                     .text_size(px(16.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(if self.list {
-                        if self.english {
-                            "Install music list plugin".to_string()
-                        } else {
-                            "安装音乐列表插件".to_string()
-                        }
-                    } else {
-                        self.t("settings.plugin.addPlugin")
-                    }),
+                    .child(self.t("settings.plugin.addPlugin")),
             )
-            .when(!self.list, |dialog| {
-                dialog.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(secondary)
-                                .child(self.t("settings.plugin.pluginTypeTip")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .child(radio(
-                                    "plugin-kind-cran",
-                                    self.t("settings.plugin.cranPlugin"),
-                                    self.kind == Kind::Cran,
-                                    set(|d, _| d.kind = Kind::Cran, true),
-                                ))
-                                .child(radio(
-                                    "plugin-kind-lx",
-                                    self.t("settings.plugin.lxPlugin"),
-                                    self.kind == Kind::Lx,
-                                    set(|d, _| d.kind = Kind::Lx, true),
-                                )),
-                        ),
-                )
-            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(secondary)
+                            .child(self.t("settings.plugin.pluginTypeTip")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(radio(
+                                "plugin-kind-cran",
+                                self.t("settings.plugin.cranPlugin"),
+                                self.kind == Kind::Cran,
+                                set(|d, _| d.kind = Kind::Cran, true),
+                            ))
+                            .child(radio(
+                                "plugin-kind-lx",
+                                self.t("settings.plugin.lxPlugin"),
+                                self.kind == Kind::Lx,
+                                set(|d, _| d.kind = Kind::Lx, true),
+                            )),
+                    ),
+            )
             .child(
                 div()
                     .flex()
@@ -1713,6 +1859,7 @@ impl Render for ListPluginConfig {
                 "switch" => {
                     let this = this.clone();
                     Switch::new(SharedString::from(format!("list-config-switch-{index}")))
+                        .color(crate::skin::glass::switch_on())
                         .checked(row.flag)
                         .on_click(move |checked: &bool, _, cx| {
                             let checked = *checked;
@@ -1896,58 +2043,155 @@ impl Render for ConfirmUninstall {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let primary = color(self.colors, "--td-text-color-primary");
         let secondary = color(self.colors, "--td-text-color-secondary");
+        let danger = color(self.colors, "--td-error-color");
+        let en = self.english;
+        let tr = move |zh: &str, en_text: &str| if en { en_text } else { zh }.to_string();
         let text = |key: &str| i18n::text(self.english, key);
-        div()
-            .p(px(32.))
-            .text_size(px(14.))
-            .text_color(primary)
+
+        // What goes away with the plugin, and how to get it back.
+        let notes = match (self.list, self.bundled) {
+            (true, true) => vec![
+                tr(
+                    "服务器地址、账号等配置会一起删除",
+                    "Its server settings are deleted too",
+                ),
+                tr(
+                    "之后可在“插件源”中重新安装",
+                    "It can be installed again from Sources",
+                ),
+            ],
+            (true, false) => vec![
+                tr("插件的配置会一起删除", "Its settings are deleted too"),
+                tr(
+                    "之后需从插件源安装或从文件导入",
+                    "To get it back, install it from a source or a file",
+                ),
+            ],
+            (false, _) => vec![tr(
+                "之后需要重新添加才能使用",
+                "To use it again you have to add it again",
+            )],
+        };
+
+        let head = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .size(px(52.))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(danger.opacity(0.18))
+                    .border_1()
+                    .border_color(danger.opacity(0.36))
+                    .child(crate::skin::icon("Delete").size(px(24.)).text_color(danger)),
+            )
+            .child(
+                div()
+                    .text_size(px(17.))
                     .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(text("settings.plugin.confirmUninstallTitle")),
-            )
-            .child(
+            );
+
+        let subject = div()
+            .p(px(12.))
+            .rounded(px(16.))
+            .border_1()
+            .border_color(white().opacity(0.14))
+            .bg(white().opacity(0.07))
+            .child(card_head(
+                &self.logo,
+                self.name.clone(),
+                self.meta.clone(),
+                self.bundled.then(|| tr("内置", "Built-in")),
+                div(),
+                secondary,
+            ));
+
+        let notes = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(4.))
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .text_color(secondary)
+            .children(notes.into_iter().map(|note| {
                 div()
-                    .mt(px(16.))
-                    .line_height(px(22.))
-                    .text_color(secondary)
+                    .flex()
+                    .gap(px(8.))
                     .child(
-                        text("settings.plugin.confirmUninstallBody").replace("{name}", &self.name),
-                    ),
-            )
+                        div()
+                            .mt(px(8.))
+                            .size(px(4.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(secondary),
+                    )
+                    .child(div().min_w_0().child(note))
+            }));
+
+        // The kit's danger fill is faint on glass; this one has to read as the destructive act.
+        let remove = gpui_kit::base::Button::new("plugin-uninstall-confirm")
+            .w_full()
+            .h(px(36.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(rgb(0xe5484d))
+            .text_color(white())
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|style| style.bg(rgb(0xf05a5f)))
+            .child(text("settings.plugin.uninstall"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                window.close_dialog(cx);
+                let _ = this.parent.update(cx, |parent, cx| {
+                    if this.list {
+                        parent.uninstall_list_plugin(this.id.clone(), window, cx)
+                    } else {
+                        parent.uninstall_online_plugin(this.id.clone(), window, cx)
+                    }
+                });
+            }));
+
+        div()
+            .p(px(24.))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .text_size(px(14.))
+            .text_color(primary)
+            .child(head)
+            .child(subject)
+            .child(notes)
             .child(
                 div()
                     .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .pt(px(24.))
+                    .gap(px(10.))
+                    .pt(px(4.))
                     .child(
-                        Button::new("plugin-uninstall-cancel")
-                            .label(text("common.cancel"))
-                            .outline()
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                        div().flex_1().min_w_0().child(
+                            Button::new("plugin-uninstall-cancel")
+                                .label(text("common.cancel"))
+                                .outline()
+                                .w_full()
+                                .h(px(36.))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
                     )
-                    .child(
-                        Button::new("plugin-uninstall-confirm")
-                            .label(text("settings.plugin.confirmUninstallBtn"))
-                            .primary()
-                            .danger()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                window.close_dialog(cx);
-                                let _ = this.parent.update(cx, |parent, cx| {
-                                    parent.uninstall_online_plugin(this.id.clone(), window, cx)
-                                });
-                            })),
-                    ),
+                    .child(div().flex_1().min_w_0().child(remove)),
             )
     }
 }
 
 impl Render for PluginLog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = window.viewport_size().width <= px(768.);
         let primary = color(self.colors, "--td-text-color-primary");
         let text = |key: &str| i18n::text(self.english, key);
         let console_bg = rgb(0x1e1e1e);
@@ -1972,9 +2216,6 @@ impl Render for PluginLog {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .when(narrow, |header| {
-                        header.flex_col().items_start().gap(px(12.))
-                    })
                     .child(
                         div()
                             .text_size(px(16.))

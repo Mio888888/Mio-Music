@@ -497,158 +497,98 @@ impl Mio {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let width = f32::from(window.viewport_size().width);
-        let narrow = width <= 768.;
-        let rem = if narrow {
-            16.
-        } else {
-            f32::from(window.rem_size())
-        };
-        let gutter = if narrow {
-            (width * 0.04).clamp(16., 24.)
-        } else {
-            2. * rem
-        };
+        let rem = f32::from(window.rem_size());
+        let gutter = 20.;
         let mode = self.ui_colors();
         let count = match &self.local_playlists.list {
             Remote::Ready(items) => items.len(),
             _ => 0,
         };
-        let actions = div()
-            .id("pl-actions")
-            .test_support()
-            .flex()
-            .gap(px(if narrow { 8. } else { 0.75 * rem }))
-            .when(narrow, |row| row.w_full())
-            .child(
-                div()
-                    .id("pl-create")
-                    .test_support()
-                    .when(narrow, |w| w.flex_1())
-                    .child(
+        let actions =
+            div()
+                .id("pl-actions")
+                .test_support()
+                .flex()
+                .gap(px(10.))
+                .child(
+                    div().id("pl-create").test_support().child(
                         Button::new("create-local-playlist")
                             .outline()
                             .icon(glyph("zengjia").size(px(14.)))
                             .label(self.t("music.songlist.newPlaylist"))
                             .disabled(self.store.is_none())
-                            .when(!narrow, |button| button.px(px(8.8)))
-                            .h(px(if narrow { 44. } else { 32. }))
-                            .when(narrow, |button| button.flex_1().rounded(px(999.)))
+                            .px(px(14.))
+                            .h(px(34.))
+                            .rounded(px(999.))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_playlist_editor(None, window, cx)
                             })),
                     ),
-            )
-            .child(
-                div()
-                    .id("pl-import")
-                    .test_support()
-                    .when(narrow, |w| w.flex_1())
-                    .child(
+                )
+                .child(
+                    div().id("pl-import").test_support().child(
                         Button::new("import-local-playlist")
                             .primary()
                             .label(self.t("common.import"))
                             .disabled(self.store.is_none() || self.favorites.busy)
-                            .when(!narrow, |button| button.px(px(15.3)))
-                            .h(px(if narrow { 44. } else { 32. }))
-                            .when(narrow, |button| button.flex_1().rounded(px(999.)))
+                            .px(px(18.))
+                            .h(px(34.))
+                            .rounded(px(999.))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_playlist_import(window, cx)
                             })),
                     ),
-            );
-        let mut actions = Some(actions);
+                );
+        let refresh = Button::new("refresh-local-playlists")
+            .disabled(matches!(self.local_playlists.list, Remote::Loading))
+            .on_click(cx.listener(|this, _, _, cx| this.load_playlists(cx)))
+            .outline()
+            .accessibility_label(self.t("common.refresh"))
+            .tooltip(self.t("common.refresh"))
+            .icon(icon("Refresh"))
+            .size(px(34.))
+            .rounded(px(999.));
         let mut body = div()
             .id("local-playlists-page")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.local_playlists.scroll)
             .px(px(gutter))
-            .pt(px(if narrow { 14. } else { rem }))
+            .pt(px(20.))
             .pb(px(3. * rem));
-        body = body
-            // Wide windows drop the title; actions join the section row.
-            .when(narrow, |body| {
-                body.child(
+        body = body.child(
+            div()
+                .id("pl-section-header")
+                .test_support()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .mb(px(18.))
+                .px(px(4.))
+                .child(
                     div()
-                        .id("pl-header")
-                        .test_support()
-                        .flex()
-                        .justify_between()
-                        .items_start()
-                        .mb(px(if narrow { 1.5 * rem } else { 2. * rem }))
-                        .when(narrow, |header| header.flex_col().gap(px(rem)))
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(24.))
+                        .line_height(relative(1.3))
+                        .font_weight(FontWeight::BOLD)
                         .child(
-                            div()
-                                .id("pl-left")
-                                .test_support()
-                                .text_size(px(if narrow {
-                                    (width * 0.09).clamp(2. * rem, 2.6 * rem)
-                                } else {
-                                    1.875 * rem
-                                }))
-                                .line_height(relative(if narrow { 1.1 } else { 1.5 }))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .when(!narrow, |title| {
-                                    title
-                                        .border_l(px(8.))
-                                        .border_color(color(mode, "--td-brand-color-3"))
-                                        .pl(px(12.))
-                                        .rounded(px(8.))
-                                })
-                                .child(self.t("music.songlist.title")),
-                        )
-                        .when(narrow, |header| header.children(actions.take())),
+                            self.t("music.songlist.myPlaylists")
+                                .replace("{count}", &count.to_string()),
+                        ),
                 )
-            })
-            .child(
-                div()
-                    .id("pl-section-header")
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .mb(px(if narrow { rem } else { 1.5 * rem }))
-                    .child(
-                        div()
-                            .text_size(px(if narrow { 1.1 * rem } else { 1.25 * rem }))
-                            .when(!narrow, |title| title.line_height(px(24.)))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(
-                                self.t("music.songlist.myPlaylists")
-                                    .replace("{count}", &count.to_string()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(0.75 * rem))
-                            // Wide: the actions sit here, before an icon-only refresh.
-                            .children(actions.take())
-                            .child({
-                                let refresh = Button::new("refresh-local-playlists")
-                                    .disabled(matches!(self.local_playlists.list, Remote::Loading))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.load_playlists(cx)),
-                                    );
-                                if narrow {
-                                    refresh
-                                        .ghost()
-                                        .label(self.t("common.refresh"))
-                                        .h(px(44.))
-                                        .rounded(px(999.))
-                                } else {
-                                    refresh
-                                        .ghost()
-                                        .accessibility_label(self.t("common.refresh"))
-                                        .tooltip(self.t("common.refresh"))
-                                        .icon(icon("Refresh"))
-                                        .size(px(32.))
-                                        .rounded(px(6.))
-                                }
-                            }),
-                    ),
-            );
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(10.))
+                        // Wide: the actions sit here, before an icon-only refresh.
+                        .child(actions)
+                        .child(refresh),
+                ),
+        );
         match &self.local_playlists.list {
             Remote::Idle | Remote::Loading => {
                 body = body.child(
@@ -670,10 +610,24 @@ impl Mio {
                     div()
                         .id("pl-empty")
                         .test_support()
-                        .py(px(if narrow { 3. * rem } else { 4. * rem }))
+                        .py(px(3. * rem))
+                        .px(px(20.))
+                        .rounded(px(24.))
+                        .bg(crate::skin::glass::panel_fill(false))
+                        .shadow(crate::skin::glass::panel_shadow())
                         .flex()
                         .flex_col()
                         .items_center()
+                        .child(
+                            div()
+                                .size(px(64.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(white().opacity(0.12))
+                                .child(icon("TD-ViewList").size(px(26.))),
+                        )
                         .child(
                             div()
                                 .mt(px(1.5 * rem))
@@ -694,7 +648,9 @@ impl Mio {
                                 .icon(glyph("zengjia"))
                                 .primary()
                                 .disabled(self.store.is_none())
-                                .h(px(if narrow { 44. } else { 32. }))
+                                .h(px(34.))
+                                .px(px(18.))
+                                .rounded(px(999.))
                                 .label(self.t("music.songlist.createPlaylist"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_playlist_editor(None, window, cx)
@@ -703,20 +659,22 @@ impl Mio {
                 );
             }
             Remote::Ready(playlists) => {
-                let gap = if narrow { 8. } else { rem };
+                let gap = 18.;
                 let content_width =
-                    (width - if narrow { 0. } else { 15. * rem } - 2. * gutter).max(1.);
-                let columns = if narrow {
-                    1
-                } else {
-                    ((content_width + gap) / (168. + gap)).floor().max(1.) as u16
-                };
+                    (width - crate::skin::glass::SIDEBAR_WIDTH - 2. * gutter).max(1.);
+                let columns = ((content_width + gap) / (184. + gap)).floor().max(1.) as u16;
                 let card_width = (content_width - gap * (columns - 1) as f32) / columns as f32;
-                body = body.child(div().grid().grid_cols(columns).gap(px(gap)).children(
-                    playlists.iter().map(|playlist| {
-                        self.local_playlist_card(playlist, narrow, rem, card_width, cx)
-                    }),
-                ));
+                body =
+                    body.child(
+                        div()
+                            .grid()
+                            .grid_cols(columns)
+                            .gap_x(px(gap))
+                            .gap_y(px(22.))
+                            .children(playlists.iter().map(|playlist| {
+                                self.local_playlist_card(playlist, card_width, cx)
+                            })),
+                    );
             }
         }
         body
@@ -725,12 +683,11 @@ impl Mio {
     fn local_playlist_card(
         &self,
         playlist: &Playlist,
-        narrow: bool,
-        rem: f32,
         width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mode = self.ui_colors();
+        let radius = 18.;
         let cover =
             if playlist.cover_img_url.is_empty() || playlist.cover_img_url == "default-cover" {
                 "images/default-cover.png".to_owned()
@@ -742,13 +699,13 @@ impl Mio {
                 parent: cx.weak_entity(),
                 id: playlist.id.clone(),
                 url: cover,
-                radius: if narrow { 8. } else { 0.75 * rem },
+                radius,
             }
             .into_any_element()
         } else {
             img(ImageSource::from(cover))
                 .size_full()
-                .rounded_t(px(if narrow { 8. } else { 0.75 * rem }))
+                .rounded(px(radius))
                 .object_fit(ObjectFit::Cover)
                 .into_any_element()
         };
@@ -759,137 +716,174 @@ impl Mio {
         let edit = playlist.clone();
         let delete = playlist.clone();
         let play_id = playlist.id.clone();
-        if narrow {
-            let menu = playlist.clone();
-            return div()
-                .id(group.clone())
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener({
-                        let playlist = playlist.clone();
-                        move |this, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.playlist_context_actions(
-                                playlist.clone(),
-                                event.position,
-                                window,
-                                cx,
-                            );
-                        }
-                    }),
+        let play_label = self.t("music.songlist.playPlaylist");
+        // The actions lie over the cover, so their presses must not also open the playlist.
+        let tool = |key: &str, name: &'static str, label: String, cx: &App| {
+            control(
+                SharedString::from(format!("playlist-{key}-{}", playlist.id)),
+                name,
+                label,
+                mode,
+                cx,
+            )
+            .size(px(30.))
+            // Plain white on the dark pill, whatever the artwork behind it.
+            .icon(icon(name).size(px(17.)).text_color(white()))
+        };
+        let art = div()
+            .relative()
+            .size(px(width))
+            .flex_shrink_0()
+            .rounded(px(radius))
+            .shadow(crate::skin::glass::panel_shadow())
+            .child(
+                gpui_kit::base::Button::new(SharedString::from(format!(
+                    "playlist-cover-{}",
+                    playlist.id
+                )))
+                .accessibility_label(playlist.name.clone())
+                .size(px(width))
+                .overflow_hidden()
+                .rounded(px(radius))
+                .child(cover)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_local_playlist(open.clone(), window, cx)
+                })),
+            )
+            // Dims the artwork under the actions.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(radius))
+                    .bg(black().opacity(0.28))
+                    .opacity(0.)
+                    .group_hover(group.clone(), |shade| shade.opacity(1.)),
+            )
+            // The hairline that keeps dark and light covers apart from the page.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(radius))
+                    .border_1()
+                    .border_color(white().opacity(0.28)),
+            )
+            .when(playlist.favorite, |art| {
+                art.child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .bottom(px(8.))
+                        .px(px(8.))
+                        .h(px(22.))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .bg(black().opacity(0.60))
+                        .text_color(rgb(0xffa8a8))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.t("music.songlist.myFavorite")),
                 )
-                .min_w_0()
-                .flex()
-                .items_center()
-                .p(px(10.))
-                .rounded(px(12.))
-                .bg(color(mode, "--td-bg-color-container"))
-                .child(
-                    gpui_kit::base::Button::new(SharedString::from(format!(
-                        "playlist-open-{}",
-                        playlist.id
-                    )))
-                    .accessibility_label(playlist.name.clone())
-                    .flex_1()
-                    .min_w_0()
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
                     .flex()
-                    .items_center()
-                    .gap(px(12.))
+                    .gap(px(2.))
+                    .p(px(3.))
+                    .rounded_full()
+                    .bg(rgba(0x16202cc4))
+                    .border_1()
+                    .border_color(white().opacity(0.18))
+                    .opacity(0.)
+                    .group_hover(group.clone(), |tools| tools.opacity(1.))
                     .child(
-                        div()
-                            .size(px(60.))
-                            .flex_shrink_0()
-                            .rounded(px(8.))
-                            .overflow_hidden()
-                            .child(cover),
+                        tool(
+                            "view",
+                            "TD-ViewList",
+                            self.t("music.songlist.viewDetail"),
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_local_playlist(open_detail.clone(), window, cx)
+                            },
+                        )),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(5.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(15.))
-                                    .line_height(relative(1.3))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(playlist.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.))
-                                    .text_color(color(mode, "--td-text-color-secondary"))
-                                    .child(format!(
-                                        "{} · {}",
-                                        playlist.source.to_uppercase(),
-                                        self.t("music.local.totalSongs")
-                                            .replace("{count}", &playlist.song_count.to_string())
-                                    )),
-                            )
-                            .when(playlist.favorite, |info| {
-                                info.child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(10.))
-                                        .text_color(color(mode, "--td-brand-color"))
-                                        .child(self.t("music.songlist.myFavorite")),
-                                )
-                            }),
+                        tool(
+                            "edit",
+                            "TD-Edit2",
+                            self.t("music.songlist.editPlaylist"),
+                            cx,
+                        )
+                        .disabled(self.store.is_none())
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_playlist_editor(Some(edit.clone()), window, cx)
+                            },
+                        )),
                     )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_local_playlist(open.clone(), window, cx)
-                    })),
-                )
-                .child(div().w(px(4.)).flex_shrink_0())
-                .child(
-                    control(
-                        SharedString::from(format!("playlist-play-{}", playlist.id)),
-                        "TD-PlayCircle",
-                        self.t("music.songlist.playPlaylist"),
-                        mode,
-                        cx,
-                    )
-                    .size(px(44.))
-                    .flex_shrink_0()
-                    .disabled(playlist.song_count == 0)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.play_local_playlist(play_id.clone(), window, cx)
-                    })),
-                )
-                .child(
-                    control(
-                        SharedString::from(format!("playlist-more-{}", playlist.id)),
-                        "TD-Ellipsis",
-                        if self.english {
-                            "More actions".to_owned()
-                        } else {
-                            "更多操作".to_owned()
-                        },
-                        mode,
-                        cx,
-                    )
-                    .size(px(44.))
-                    .flex_shrink_0()
-                    .on_click(cx.listener(
-                        move |this, event: &ClickEvent, window, cx| {
-                            this.playlist_context_actions(
-                                menu.clone(),
-                                event.position(),
-                                window,
-                                cx,
-                            )
-                        },
-                    )),
-                )
-                .into_any_element();
-        }
+                    .child(
+                        tool(
+                            "delete",
+                            "TD-Delete",
+                            self.t("music.songlist.deletePlaylist"),
+                            cx,
+                        )
+                        .disabled(self.store.is_none() || self.favorites.busy)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.confirm_delete_playlist(delete.clone(), window, cx);
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right(px(10.))
+                    .bottom(px(10.))
+                    .opacity(0.)
+                    .group_hover(group.clone(), |play| play.opacity(1.))
+                    .child(
+                        gpui_kit::base::Button::new(SharedString::from(format!(
+                            "playlist-play-{}",
+                            playlist.id
+                        )))
+                        .accessibility_label(play_label.clone())
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(play_label.clone())
+                                .build(window, cx)
+                        })
+                        .size(px(40.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(white().opacity(0.92))
+                        .hover(|play| play.bg(white()))
+                        .shadow_lg()
+                        .child(glyph("bofang").text_size(px(17.)).text_color(rgb(0x232a31)))
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.play_local_playlist(play_id.clone(), window, cx)
+                            },
+                        )),
+                    ),
+            );
         div()
             .id(group.clone())
-            .group(group.clone())
+            .group(group)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener({
@@ -900,77 +894,21 @@ impl Mio {
                     }
                 }),
             )
+            .w(px(width))
             .min_w_0()
             .flex()
             .flex_col()
-            .overflow_hidden()
-            .rounded(px(if narrow { 16. } else { 0.75 * rem }))
-            // Wide cards sit on a similar tone as the page: a lighter surface and a hairline
-            // keep each card's edge visible.
-            .bg(color(
-                mode,
-                if narrow || mode.mode != Mode::Dark {
-                    "--td-bg-color-container"
-                } else {
-                    "--td-bg-color-secondarycontainer"
-                },
-            ))
-            .when(!narrow, |card| {
-                card.border_1()
-                    .border_color(color(mode, "--td-component-stroke"))
-            })
-            .shadow(vec![
-                BoxShadow::new(
-                    px(0.),
-                    px(if narrow { 8. } else { 2. }),
-                    black().opacity(0.08),
-                )
-                .blur_radius(px(if narrow { 24. } else { 8. })),
-            ])
-            .child(
-                gpui_kit::base::Button::new(SharedString::from(format!(
-                    "playlist-cover-{}",
-                    playlist.id
-                )))
-                .accessibility_label(playlist.name.clone())
-                .w_full()
-                .h(px(if narrow {
-                    width
-                } else {
-                    (width * 0.58).clamp(88., 130.)
-                }))
-                .relative()
-                .overflow_hidden()
-                .child(cover)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_t(px(if narrow { 16. } else { 0.75 * rem }))
-                        .bg(black().opacity(if narrow { 0.18 } else { 0.4 }))
-                        .opacity(if narrow { 1. } else { 0. })
-                        .group_hover(group, |overlay| overlay.opacity(1.))
-                        .child(
-                            glyph("bofang")
-                                .text_size(px(if narrow { 2. * rem } else { 2.25 * rem }))
-                                .text_color(white()),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_local_playlist(open.clone(), window, cx)
-                })),
-            )
+            .gap(px(8.))
+            .relative()
+            .hover(|card| card.top(px(-3.)))
+            .child(art)
             .child(
                 div()
-                    .px(px(0.75 * rem))
-                    .pt(px(0.625 * rem))
-                    .pb(px(0.25 * rem))
-                    .flex_1()
+                    .w_full()
+                    .px(px(2.))
                     .flex()
                     .flex_col()
+                    .gap(px(2.))
                     .child(
                         gpui_kit::base::Button::new(SharedString::from(format!(
                             "playlist-name-{}",
@@ -979,71 +917,56 @@ impl Mio {
                         .accessibility_label(playlist.name.clone())
                         .flex()
                         .items_start()
-                        .gap(px(6.))
                         .w_full()
-                        .mb(px(0.25 * rem))
-                        .when(narrow, |row| row.min_h(px(44.)))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .line_clamp(1)
-                                .text_size(px(if narrow { 0.95 * rem } else { 0.875 * rem }))
-                                .line_height(relative(if narrow { 1.25 } else { 1.4 }))
+                                .truncate()
+                                .text_left()
+                                .text_size(px(13.))
+                                .line_height(px(19.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(playlist.name.clone()),
                         )
-                        .when(playlist.favorite, |row| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .mt(px(1.))
-                                    .px(px(4.))
-                                    .h(px(20.))
-                                    .rounded(px(3.))
-                                    .border_1()
-                                    .border_color(color(mode, "--td-error-color-3"))
-                                    .bg(color(mode, "--td-error-color-light"))
-                                    .text_color(color(mode, "--td-error-color"))
-                                    .text_size(px(10.))
-                                    .line_height(px(18.))
-                                    .child(self.t("music.songlist.myFavorite")),
-                            )
-                        })
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 this.open_local_playlist(open_name.clone(), window, cx)
                             },
                         )),
                     )
-                    .when(!narrow, |info| {
-                        info.child(
-                            div()
-                                .flex_1()
-                                .line_clamp(1)
-                                .text_size(px(0.72 * rem))
-                                .text_color(color(mode, "--td-text-color-secondary"))
-                                .mb(px(0.3 * rem))
-                                .child(if playlist.description.is_empty() {
-                                    self.t("music.songlist.noDescription")
-                                } else {
-                                    playlist.description.clone()
-                                }),
-                        )
-                    })
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.))
+                            .line_height(px(17.))
+                            .text_color(color(mode, "--td-text-color-secondary"))
+                            .child(if playlist.description.is_empty() {
+                                self.t("music.songlist.noDescription")
+                            } else {
+                                playlist.description.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .mt(px(2.))
                             .flex()
                             .items_center()
-                            .gap(px(0.5 * rem))
-                            .text_size(px(if narrow { 0.7 * rem } else { 0.68 * rem }))
+                            .gap(px(6.))
+                            .text_size(px(11.))
+                            .line_height(px(16.))
                             .text_color(color(mode, "--td-text-color-placeholder"))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .child(
                                 div()
+                                    .px(px(6.))
+                                    .rounded_full()
+                                    .bg(white().opacity(0.12))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(color(mode, "--td-brand-color"))
+                                    .text_color(color(mode, "--td-text-color-secondary"))
                                     .child(playlist.source.to_uppercase()),
                             )
                             .when(!playlist.create_date.is_empty(), |meta| {
@@ -1052,81 +975,6 @@ impl Mio {
                                         .replace("{date}", &playlist.create_date),
                                 )
                             }),
-                    ),
-            )
-            .child(
-                // Wide cards: a hairline separates the actions, which share the width evenly.
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .mx(px(0.5 * rem))
-                    .mt(px(0.25 * rem))
-                    .px(px(0.25 * rem))
-                    .py(px(0.4 * rem))
-                    .border_t_1()
-                    .border_color(color(mode, "--td-component-stroke"))
-                    .child(
-                        control(
-                            SharedString::from(format!("playlist-play-{}", playlist.id)),
-                            "TD-PlayCircle",
-                            self.t("music.songlist.playPlaylist"),
-                            mode,
-                            cx,
-                        )
-                        .size(px(28.))
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.play_local_playlist(play_id.clone(), window, cx)
-                            },
-                        )),
-                    )
-                    .child(
-                        control(
-                            SharedString::from(format!("playlist-view-{}", playlist.id)),
-                            "TD-ViewList",
-                            self.t("music.songlist.viewDetail"),
-                            mode,
-                            cx,
-                        )
-                        .size(px(28.))
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.open_local_playlist(open_detail.clone(), window, cx)
-                            },
-                        )),
-                    )
-                    .child(
-                        control(
-                            SharedString::from(format!("playlist-edit-{}", playlist.id)),
-                            "TD-Edit2",
-                            self.t("music.songlist.editPlaylist"),
-                            mode,
-                            cx,
-                        )
-                        .size(px(28.))
-                        .disabled(self.store.is_none())
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.open_playlist_editor(Some(edit.clone()), window, cx)
-                            },
-                        )),
-                    )
-                    .child(
-                        control(
-                            SharedString::from(format!("playlist-delete-{}", playlist.id)),
-                            "TD-Delete",
-                            self.t("music.songlist.deletePlaylist"),
-                            mode,
-                            cx,
-                        )
-                        .size(px(28.))
-                        .disabled(self.store.is_none() || self.favorites.busy)
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.confirm_delete_playlist(delete.clone(), window, cx);
-                            },
-                        )),
                     ),
             )
             .into_any_element()

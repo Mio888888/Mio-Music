@@ -148,9 +148,7 @@ impl Mio {
         });
         editor.update(cx, |this, cx| this.load(cx));
         window.open_dialog(cx, move |dialog, window, cx| {
-            let narrow = window.viewport_size().width <= px(768.);
             let width = f32::from(window.viewport_size().width);
-            let gutter = (width * 0.04).clamp(16., 24.);
             let state = editor.read(cx);
             let query = state.search.read(cx).value().trim().to_lowercase();
             let count = match &state.playlists {
@@ -160,15 +158,11 @@ impl Mio {
                     .count(),
                 _ => 0,
             };
-            let base = if narrow {
-                if state.create { 332. } else { 228. }
-            } else {
-                236.
-            } + if state.favorite.is_some() { 64. } else { 0. };
+            let base = 236. + if state.favorite.is_some() { 64. } else { 0. };
             let body = match &state.playlists {
                 Remote::Ready(list) if !state.busy => {
                     if list.is_empty() {
-                        if narrow { 188. } else { 179. }
+                        179.
                     } else if count == 0 {
                         88.
                     } else {
@@ -180,27 +174,17 @@ impl Mio {
             let height = (base + body + 2.).min(f32::from(window.viewport_size().height) - 48.);
             let cancel = editor.clone();
             dialog
-                .w(px(
-                    (width - if narrow { 2. * gutter } else { 32. }).min(440.)
-                ))
+                .w(px((width - 32.).min(440.)))
                 .margin_top((window.viewport_size().height - px(height)).max(px(24.)) / 2.)
-                .when(narrow, |dialog| dialog.bottom_offset(px(12.)))
                 .rounded(px(22.))
                 .p(px(0.))
                 .gap(px(0.))
                 .bg(glass_dialog_bg(colors))
                 .border_color(glass_dialog_border(colors))
-                .overlay_tint(if narrow {
-                    color(colors, "--mobile-scrim")
-                } else {
-                    black().opacity(0.45)
-                })
+                .overlay_tint(black().opacity(0.45))
                 .when(cfg!(target_os = "macos"), |dialog| {
                     dialog
-                        .overlay_filter(
-                            if narrow { 12. } else { 8. },
-                            if narrow { 1.8 } else { 1.4 },
-                        )
+                        .overlay_filter(8., 1.4)
                         .surface_filter(6.56, 1.8, px(22.))
                 })
                 .close_button(false)
@@ -392,22 +376,15 @@ impl PlaylistAdd {
         .detach();
     }
 
-    fn field(
-        &self,
-        state: &Entity<InputState>,
-        search: bool,
-        narrow: bool,
-        window: &Window,
-        cx: &App,
-    ) -> Input {
+    fn field(&self, state: &Entity<InputState>, search: bool, window: &Window, cx: &App) -> Input {
         let primary = color(self.colors, "--td-text-color-primary");
         let brand = color(self.colors, "--td-brand-color");
         let focused = state.read(cx).focus_handle(cx).is_focused(window);
         Input::new(state)
             .appearance(false)
             .disabled(self.busy)
-            .min_h(px(if narrow { 44. } else { 39. }))
-            .max_h(px(if narrow { 44. } else { 39. }))
+            .min_h(px(39.))
+            .max_h(px(39.))
             .border_1()
             .rounded(px(if search { 11. } else { 10. }))
             .border_color(if focused { brand } else { primary.opacity(0.1) })
@@ -419,7 +396,7 @@ impl PlaylistAdd {
                 }),
             )
             .text_color(primary)
-            .text_size(px(if narrow { 16. } else { 13. }))
+            .text_size(px(13.))
             .px(px(12.))
             .when(search, |input| {
                 input.prefix(icon("Search").size(px(15.))).cleanable(true)
@@ -438,7 +415,6 @@ impl PlaylistAdd {
 
 impl Render for PlaylistAdd {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = window.viewport_size().width <= px(768.);
         let primary = color(self.colors, "--td-text-color-primary");
         let secondary = color(self.colors, "--td-text-color-secondary");
         let placeholder = color(self.colors, "--td-text-color-placeholder");
@@ -473,7 +449,7 @@ impl Render for PlaylistAdd {
                 .px(px(12.))
                 .min_h(px(56.))
                 .mb(px(10.))
-                .rounded(px(if narrow { 14. } else { 13. }))
+                .rounded(px(13.))
                 .bg(primary.opacity(0.06))
                 .hover(|row| row.bg(primary.opacity(0.12)))
                 .disabled(busy || self.busy)
@@ -524,12 +500,8 @@ impl Render for PlaylistAdd {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .max_h(
-                (if narrow {
-                    (window.viewport_size().height * 0.82).min(px(680.))
-                        - px(if self.create { 334. } else { 230. })
-                } else {
-                    window.viewport_size().height - px(286.)
-                } - px(if self.favorite.is_some() { 66. } else { 0. }))
+                ((window.viewport_size().height - px(286.))
+                    - px(if self.favorite.is_some() { 66. } else { 0. }))
                 .max(px(64.)),
             )
             .flex()
@@ -564,7 +536,7 @@ impl Render for PlaylistAdd {
                                     Button::new("empty-add-create")
                                         .label(self.t("common.createPlaylist"))
                                         .custom(save)
-                                        .h(px(if narrow { 44. } else { 35. }))
+                                        .h(px(35.))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.create = true;
                                             cx.notify();
@@ -601,7 +573,7 @@ impl Render for PlaylistAdd {
                             .px(px(12.))
                             .py(px(10.))
                             .min_h(px(64.))
-                            .rounded(px(if narrow { 14. } else { 13. }))
+                            .rounded(px(13.))
                             .bg(primary.opacity(0.06))
                             .hover(|row| row.bg(primary.opacity(0.12)))
                             .child(
@@ -693,27 +665,19 @@ impl Render for PlaylistAdd {
                 )
             }
         }
-        let mut footer = div()
-            .flex()
-            .gap(px(8.))
-            .items_center()
-            .when(narrow, |form| form.flex_col().items_stretch());
+        let mut footer = div().flex().gap(px(8.)).items_center();
         if self.online_item.is_some() {
             // Online songs join an existing playlist; there is no create-and-add.
             footer = footer.hidden();
         } else if self.create {
             footer = footer
-                .child(
-                    self.field(&self.name, false, narrow, window, cx)
-                        .flex_1()
-                        .min_w_0(),
-                )
+                .child(self.field(&self.name, false, window, cx).flex_1().min_w_0())
                 .child(
                     Button::new("create-and-add-playlist")
                         .label(self.t("common.createAndAdd"))
                         .custom(save)
-                        .h(px(if narrow { 44. } else { 35. }))
-                        .rounded(px(if narrow { 12. } else { 11. }))
+                        .h(px(35.))
+                        .rounded(px(11.))
                         .disabled(
                             self.busy
                                 || self.name.read(cx).value().trim().is_empty()
@@ -731,8 +695,8 @@ impl Render for PlaylistAdd {
                     Button::new("cancel-create-and-add")
                         .label(self.t("common.cancel"))
                         .custom(outline)
-                        .h(px(if narrow { 44. } else { 35. }))
-                        .rounded(px(if narrow { 12. } else { 11. }))
+                        .h(px(35.))
+                        .rounded(px(11.))
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.create = false;
@@ -749,8 +713,8 @@ impl Render for PlaylistAdd {
                     .icon(icon("PlaylistCreate").size(px(14.)))
                     .custom(outline)
                     .disabled(self.busy)
-                    .h(px(if narrow { 44. } else { 39. }))
-                    .rounded(px(if narrow { 12. } else { 11. }))
+                    .h(px(39.))
+                    .rounded(px(11.))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.create = true;
                         cx.notify();
@@ -758,30 +722,18 @@ impl Render for PlaylistAdd {
             );
         }
         div()
-            .p(px(if narrow { 16. } else { 28. }))
-            .when(narrow, |root| root.pt(px(12.)))
+            .p(px(28.))
             .flex()
             .flex_col()
             .min_h_0()
             .text_color(primary)
             .font_weight(FontWeight::NORMAL)
-            .when(narrow, |root| {
-                root.child(
-                    div()
-                        .w(px(38.))
-                        .h(px(4.))
-                        .mx_auto()
-                        .mb(px(12.))
-                        .rounded(px(999.))
-                        .bg(rgb(0x787880).opacity(0.36)),
-                )
-            })
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .mb(px(if narrow { 14. } else { 18. }))
+                    .mb(px(18.))
                     .child(
                         div()
                             .flex()
@@ -789,7 +741,7 @@ impl Render for PlaylistAdd {
                             .gap(px(12.))
                             .child(
                                 div()
-                                    .size(px(if narrow { 38. } else { 42. }))
+                                    .size(px(42.))
                                     .rounded(px(13.))
                                     .border_1()
                                     .border_color(primary.opacity(0.08))
@@ -831,8 +783,8 @@ impl Render for PlaylistAdd {
                         gpui_kit::base::Button::new("close-add-playlist")
                             .accessibility_label(self.t("common.titleBar.close"))
                             .disabled(self.busy)
-                            .size(px(if narrow { 44. } else { 30. }))
-                            .rounded(px(if narrow { 12. } else { 9. }))
+                            .size(px(30.))
+                            .rounded(px(9.))
                             .border_1()
                             .border_color(primary.opacity(0.08))
                             .bg(primary.opacity(0.03))
@@ -852,14 +804,14 @@ impl Render for PlaylistAdd {
             .child(
                 div()
                     .mb(px(14.))
-                    .child(self.field(&self.search, true, narrow, window, cx)),
+                    .child(self.field(&self.search, true, window, cx)),
             )
             .children(favorite_row)
             .child(body)
             .child(
                 div()
-                    .mt(px(if narrow { 12. } else { 14. }))
-                    .pt(px(if narrow { 12. } else { 14. }))
+                    .mt(px(14.))
+                    .pt(px(14.))
                     .border_t_1()
                     .border_color(primary.opacity(0.06))
                     .child(footer),

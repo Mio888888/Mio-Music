@@ -182,7 +182,7 @@ impl Mio {
         Snapshot {
             mode: self.ui_colors(),
             palette: self.theme_palette(),
-            tint: self.player_bar_tint(true),
+            tint: self.player_bar_tint(),
             song: self.player.song().cloned(),
             cover: self.cover.clone(),
             status: self.player.status,
@@ -507,7 +507,7 @@ impl Render for TrayPanel {
         let secondary = color(mode, "--td-text-color-secondary");
         let placeholder = color(mode, "--td-text-color-placeholder");
         let brand = color(mode, "--td-brand-color");
-        let surface = color(mode, "--td-bg-color-container");
+        let surface = color(mode, "--mobile-glass-bg-strong");
         let row_hover = color(mode, "--td-bg-color-container-hover");
         let border = color(mode, "--td-border-level-1-color");
 
@@ -894,18 +894,15 @@ impl Render for TrayPanel {
             .size_full()
             .flex()
             .flex_col()
-            .rounded(px(14.))
+            .rounded(px(24.))
             .overflow_hidden()
             .bg(surface)
             .border_1()
-            .border_color(border)
-            .shadow(vec![BoxShadow {
-                color: black().opacity(0.18),
-                offset: point(px(0.), px(6.)),
-                blur_radius: px(18.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .border_color(crate::skin::glass::overlay_border())
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(6.), black().opacity(0.3)).blur_radius(px(18.)),
+                crate::skin::glass::inner_highlight(0.5),
+            ])
             .child(header)
             .child(queue)
     }

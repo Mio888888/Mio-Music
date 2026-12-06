@@ -119,6 +119,9 @@ impl Controls {
         )
     }
 }
+/// The rows of the background card; an odd count leaves the last one alone on its line.
+const ROWS: usize = 7;
+
 impl Mio {
     pub(super) fn sync_background_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.background_controls.preset.update(cx, |state, cx| {
@@ -144,39 +147,54 @@ impl Mio {
     }
     pub(super) fn background_settings(
         &self,
-        narrow: bool,
+        columns: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = |key: &str| self.t(&format!("settings.backgroundRender.{key}"));
+        // In two columns the rows fill a grid left to right, each half-width.
+        let placed = std::cell::Cell::new(0usize);
         let row = |title: String, description: String, element: AnyElement| {
+            let at = placed.get();
+            placed.set(at + 1);
+            // The last row, when it would stand alone, takes the whole width.
+            let alone = at % 2 == 0 && at + 1 == ROWS;
             div()
                 .flex()
-                .when(narrow, |row| row.flex_col().items_start().gap(px(10.)))
-                .when(!narrow, |row| {
-                    row.items_center().justify_between().gap(px(16.))
+                .when(columns, |row| {
+                    if alone {
+                        return row.w_full();
+                    }
+                    let row = row.w(relative(0.5));
+                    if at % 2 == 0 {
+                        row.pr(px(18.))
+                    } else {
+                        row.pl(px(18.))
+                    }
                 })
-                .px(px(if narrow { 12. } else { 16. }))
-                .py(px(if narrow { 10. } else { 14. }))
-                .border_1()
+                .items_center()
+                .justify_between()
+                .gap(px(16.))
+                .py(px(9.))
+                // Rows side by side keep to one height, so their hairlines line up.
+                .when(columns, |row| row.min_h(px(60.)))
+                .border_t_1()
                 .border_color(color(self.ui_colors(), "--td-border-level-1-color"))
-                .bg(color(self.ui_colors(), "--td-bg-color-container"))
-                .rounded(px(8.))
                 .child(
                     div()
-                        .when(!narrow, |info| info.flex_1())
+                        .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
+                        .gap(px(1.))
                         .child(
                             div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(15.2))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(13.5))
                                 .child(title),
                         )
                         .child(
                             div()
-                                .text_size(px(12.8))
+                                .text_size(px(11.5))
                                 .text_color(color(self.ui_colors(), "--td-text-color-secondary"))
                                 .child(description),
                         ),
@@ -187,13 +205,14 @@ impl Mio {
         let custom_disabled = !config.enabled || config.preset != Preset::Custom;
         let mut view = div()
             .flex()
-            .flex_col()
-            .gap(px(12.))
+            .when(!columns, |view| view.flex_col())
+            .when(columns, |view| view.flex_wrap())
             .w_full()
-            .max_w(px(920.))
             .child(
                 div()
-                    .text_size(px(if narrow { 16. } else { 18. }))
+                    .w_full()
+                    .mb(px(4.))
+                    .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t("title")),
             )
@@ -211,40 +230,19 @@ impl Mio {
                     )
                     .into_any_element(),
             ));
-        for (index, key, desc, checked, disabled) in [
-            (
-                0,
-                "enableBgEffect",
-                "enableBgEffectDesc",
-                config.enabled,
-                false,
-            ),
-            (
-                1,
-                "audioResponse",
-                "audioResponseDesc",
-                config.audio_response,
-                !config.enabled,
-            ),
-        ] {
-            view = view.child(row(
-                t(key),
-                t(desc),
-                Switch::new(("background-switch", index as usize))
-                    .accessibility_label(t(key))
-                    .checked(checked)
-                    .disabled(disabled)
-                    .on_change(cx.listener(move |this, checked, window, cx| {
-                        if index == 0 {
-                            this.background_config.enabled = *checked;
-                        } else {
-                            this.background_config.audio_response = *checked;
-                        }
-                        this.background_config_changed(window, cx);
-                    }))
-                    .into_any_element(),
-            ));
-        }
+        view = view.child(row(
+            t("enableBgEffect"),
+            t("enableBgEffectDesc"),
+            Switch::new(("background-switch", 0usize))
+                .color(crate::skin::glass::switch_on())
+                .accessibility_label(t("enableBgEffect"))
+                .checked(config.enabled)
+                .on_change(cx.listener(|this, checked, window, cx| {
+                    this.background_config.enabled = *checked;
+                    this.background_config_changed(window, cx);
+                }))
+                .into_any_element(),
+        ));
         for (index, key, desc, value) in [
             (
                 0,
@@ -293,6 +291,7 @@ impl Mio {
                 t("staticMode"),
                 t("staticModeDesc"),
                 Switch::new("background-static")
+                    .color(crate::skin::glass::switch_on())
                     .accessibility_label(t("staticMode"))
                     .checked(config.static_mode)
                     .disabled(custom_disabled)
@@ -331,8 +330,10 @@ impl Mio {
         if config.render_scale > 0.7 && config.fps > 45 {
             view = view.child(
                 div()
+                    .w_full()
+                    .mt(px(8.))
                     .p(px(12.))
-                    .rounded(px(8.))
+                    .rounded(px(10.))
                     .bg(color(self.ui_colors(), "--td-warning-color-1"))
                     .text_color(color(self.ui_colors(), "--td-warning-color-6"))
                     .text_size(px(14.))

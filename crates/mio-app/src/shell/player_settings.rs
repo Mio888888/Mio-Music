@@ -86,196 +86,6 @@ struct SwitchPointer {
 }
 
 #[derive(IntoElement)]
-struct PlayerStyleEntry {
-    button: gpui_kit::base::Button,
-    size: f32,
-    narrow: bool,
-    enabled: bool,
-    accent: Hsla,
-    label: SharedString,
-}
-
-impl RenderOnce for PlayerStyleEntry {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = "player-style-entry";
-        let pointer = window.use_keyed_state((ElementId::from(id), "pointer"), cx, |_, _| {
-            SwitchPointer::default()
-        });
-        if !self.enabled && (pointer.read(cx).hovered || pointer.read(cx).pressed) {
-            pointer.update(cx, |state, _| *state = SwitchPointer::default());
-        }
-        let hovered = pointer.read(cx).hovered;
-        let pressed = pointer.read(cx).pressed;
-        let timing = || {
-            Transition::new(Duration::from_millis(if pressed { 120 } else { 280 })).ease(move |t| {
-                player_motion::easing(
-                    t,
-                    if pressed {
-                        [0.2, 0., 0., 1.]
-                    } else {
-                        [0.34, 1.35, 0.64, 1.]
-                    },
-                )
-            })
-        };
-        let press = transition(
-            (id, "press"),
-            if pressed { 1_f32 } else { 0. },
-            timing(),
-            window,
-            cx,
-        );
-        let scale = 1. - 0.08 * press;
-        let offset = press;
-        let background = transition(
-            (id, "background"),
-            if hovered {
-                white().opacity(0.25)
-            } else if self.narrow {
-                black().opacity(0.22)
-            } else {
-                white().opacity(0.15)
-            },
-            timing(),
-            window,
-            cx,
-        );
-        let glow = transition(
-            (id, "glow"),
-            if hovered || pressed { 1_f32 } else { 0. },
-            timing(),
-            window,
-            cx,
-        )
-        .clamp(0., 1.);
-        let tooltip = transition(
-            (id, "tooltip"),
-            if hovered && !self.narrow { 1_f32 } else { 0. },
-            Transition::new(Duration::from_millis(180))
-                .ease(|t| player_motion::easing(t, [0.2, 0., 0., 1.])),
-            window,
-            cx,
-        );
-        let button_size = self.size * scale;
-        let left = (self.size - button_size) * 0.5;
-        let top = left + offset;
-        let button = self
-            .button
-            .absolute()
-            .left(px(left))
-            .top(px(top))
-            .size(px(button_size))
-            .rounded(px(button_size * 0.5))
-            .border(px(scale))
-            .bg(background)
-            .shadow(vec![
-                BoxShadow::new(
-                    px(0.),
-                    px((6. - 2. * press) * scale),
-                    black().opacity((0.15 - 0.05 * press).clamp(0., 1.) * glow),
-                )
-                .blur_radius(px((16. - 6. * press) * scale)),
-                BoxShadow::new(px(0.), px(0.), self.accent.opacity(self.accent.a * glow))
-                    .blur_radius(px((16. - 6. * press) * scale)),
-                BoxShadow::new(
-                    px(0.),
-                    px(0.),
-                    white().opacity((0.4 - 0.3 * press).clamp(0., 1.) * glow),
-                )
-                .spread_radius(px(scale))
-                .inset(),
-            ])
-            .child(icon("PenBall").size(px(20. * scale)))
-            .when(self.enabled, |button| {
-                let hover_state = pointer.clone();
-                let down_state = pointer.clone();
-                let up_state = pointer.clone();
-                button
-                    .on_hover(move |hovered, _, cx| {
-                        hover_state.update(cx, |state, cx| {
-                            state.hovered = *hovered;
-                            cx.notify();
-                        });
-                    })
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        down_state.update(cx, |state, cx| {
-                            state.pressed = true;
-                            cx.notify();
-                        });
-                    })
-                    .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                        up_state.update(cx, |state, cx| {
-                            state.pressed = false;
-                            cx.notify();
-                        });
-                    })
-                    .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                        pointer.update(cx, |state, cx| {
-                            state.pressed = false;
-                            cx.notify();
-                        });
-                    })
-            });
-        div()
-            .absolute()
-            .bottom(px(0.))
-            .right(px(0.))
-            .size(px(self.size))
-            .when(cfg!(target_os = "macos"), |view| {
-                #[cfg(target_os = "macos")]
-                {
-                    view.child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                window.paint_backdrop(
-                                    bounds,
-                                    Corners::all(px(button_size * 0.5)),
-                                    6. * scale,
-                                    1.,
-                                );
-                            },
-                        )
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top))
-                        .size(px(button_size)),
-                    )
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    view
-                }
-            })
-            .child(button)
-            .when(!self.narrow && tooltip > 0., |view| {
-                view.child(
-                    div()
-                        .absolute()
-                        .bottom(px(-30. * scale + left - offset))
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .opacity(tooltip)
-                        .child(
-                            gpui_kit::base::Tooltip::new("player-style-entry-tooltip")
-                                .flex_shrink_0()
-                                .text_size(px(12. * scale))
-                                .line_height(relative(1.6))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(white())
-                                .px(px(8. * scale))
-                                .py(px(4. * scale))
-                                .rounded(px(4. * scale))
-                                .bg(black().opacity(0.75))
-                                .child(self.label),
-                        ),
-                )
-            })
-    }
-}
-
-#[derive(IntoElement)]
 struct PlayerSettingSwitch {
     id: &'static str,
     label: SharedString,
@@ -459,26 +269,20 @@ impl Mio {
         let open = self.player_settings_open;
         let panel_visibility = self.player_motion.settings_visibility;
         let show_panel = open || panel_visibility > 0.;
-        let narrow = width <= 768.;
         let footer = mio_tokens::player_height(height);
-        let gutter = if narrow {
-            (width * 0.04).clamp(16., 24.)
-        } else {
-            20.
-        };
-        let button_size = if narrow { 44. } else { 50. };
-        let panel_bottom = if narrow { button_size + 10. } else { 70. };
-        let panel_width = if narrow { width - gutter * 2. } else { 340. };
-        let root_font_size = mio_tokens::rem_size(width);
-        let panel_height = (height
-            - footer
-            - if narrow {
-                120.
-            } else {
-                170. + 2.25 * root_font_size
-            })
-        .max(80.);
-        let padding = if narrow { 16. } else { 20. };
+        let gutter = 20.;
+        // The panel hangs under the settings button in the header's top-right corner.
+        let header_top = 42.;
+        let header_button = 34.;
+        let panel_top = header_top + header_button + 6. + 12.;
+        let panel_width = 340.;
+        let panel_height = (height - footer - panel_top - 24.).max(80.);
+        let padding = 20.;
+        // A click on the button itself is the button's to handle: it toggles the panel.
+        let entry = Bounds::new(
+            point(px(width - gutter - header_button - 6.), px(header_top)),
+            size(px(header_button + 6.), px(header_button + 6.)),
+        );
         let accent = self
             .theme_palette()
             .map(|p| {
@@ -578,52 +382,22 @@ impl Mio {
                 .child(self.t(key))
                 .child(control)
         };
-        let idle = if narrow {
-            0.
-        } else {
-            self.player_motion.idle_visibility
-        };
+        let idle = self.player_motion.idle_visibility;
         div()
             .id("player-float-action")
             .absolute()
             .right(px(gutter))
-            .bottom(px(if narrow {
-                mio_tokens::player_height(height) + 12.
-            } else {
-                60.
-            } - 20. * idle))
-            .w(px(if show_panel { panel_width } else { button_size }))
-            .h(px(if show_panel {
-                panel_height + panel_bottom
-            } else {
-                button_size
-            }))
+            .top(px(panel_top))
+            .w(px(panel_width))
+            .h(px(panel_height))
             .opacity((1. - idle).clamp(0., 1.))
-            .when(idle >= 1., |view| view.invisible())
+            .when(idle >= 1. || !show_panel, |view| view.invisible())
             .when(open, |view| {
-                view.on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                    this.set_player_settings_open(false, window, cx);
+                view.on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if !entry.contains(&event.position) {
+                        this.set_player_settings_open(false, window, cx);
+                    }
                 }))
-            })
-            .child(PlayerStyleEntry {
-                size: button_size,
-                narrow,
-                enabled: narrow || !self.player_idle.hidden,
-                accent,
-                label: self.t("play.playerTheme").into(),
-                button: gpui_kit::base::Button::new("player-style-settings")
-                    .accessibility_label(self.t("play.playerTheme"))
-                    .border_1()
-                    .border_color(white().opacity(if narrow { 0.18 } else { 0.628 }))
-                    .text_color(white().opacity(0.9))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .disabled(!narrow && self.player_idle.hidden)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.set_player_settings_open(!this.player_settings_open, window, cx);
-                    })),
             })
             .when(show_panel, |view| {
                 let view = view.when(cfg!(target_os = "macos"), |view| {
@@ -635,7 +409,7 @@ impl Mio {
                                 move |bounds, _, window, _| {
                                     window.paint_backdrop(
                                         bounds,
-                                        Corners::all(px(if narrow { 22. } else { 24. })),
+                                        Corners::all(px(24.)),
                                         6.,
                                         1.,
                                     );
@@ -643,7 +417,7 @@ impl Mio {
                             )
                             .absolute()
                             .right(px(0.))
-                            .bottom(px(panel_bottom - 20. * (1. - panel_visibility)))
+                            .top(px(-20. * (1. - panel_visibility)))
                             .w(px(panel_width))
                             .h(px(panel_height))
                             .opacity(panel_visibility.clamp(0., 1.)),
@@ -662,11 +436,11 @@ impl Mio {
                         .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                         .absolute()
                         .right(px(0.))
-                        .bottom(px(panel_bottom - 20. * (1. - panel_visibility)))
+                        .top(px(-20. * (1. - panel_visibility)))
                         .opacity(panel_visibility.clamp(0., 1.))
                         .w(px(panel_width))
                         .h(px(panel_height))
-                        .rounded(px(if narrow { 22. } else { 24. }))
+                        .rounded(px(24.))
                         .p(px(padding))
                         .font_family(".SystemUIFont")
                         .bg(rgb(0x1e1e1e).opacity(0.29))

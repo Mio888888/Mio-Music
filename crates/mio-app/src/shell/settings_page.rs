@@ -1,13 +1,11 @@
-//! The settings page (`views/settings/index.vue` of the original): a full-window page with its
-//! own header (back, title, window buttons), a sidebar of eight categories and the selected
-//! category's groups on the right. Opening it from the discovery guide goes to the "music" or
-//! "plugins" category (`/settings?category=…`).
+//! The settings page: one page of the rail, with the appearance, playback, hotkey and storage
+//! settings as sections of a single scroll and a strip of chips at the top that jumps to them.
 //!
 //! The original passes its settings search through a `TitleBarControls` slot that does not
 //! exist, so the search box never appears in its window; none is drawn here either.
 use super::*;
 use gpui_kit::component::{
-    IndexPath, Sizable,
+    IndexPath,
     input::{InlineToken, InputContent},
     searchable_list::DropdownStyle,
     select::{Select, SelectEvent, SelectItem, SelectState},
@@ -49,30 +47,6 @@ impl Category {
             Self::Music => "settings.musicSource.navMusic",
             Self::Storage => "settings.musicSource.navStorage",
             Self::About => "settings.musicSource.navAbout",
-        }
-    }
-    fn description_key(self) -> &'static str {
-        match self {
-            Self::Appearance => "settings.musicSource.navAppearanceDesc",
-            Self::Playlist => "settings.musicSource.navPlaylistDesc",
-            Self::Effects => "settings.musicSource.navEffectsDesc",
-            Self::Hotkeys => "settings.musicSource.navHotkeysDesc",
-            Self::Plugins => "settings.musicSource.navPluginsDesc",
-            Self::Music => "settings.musicSource.navMusicDesc",
-            Self::Storage => "settings.musicSource.navStorageDesc",
-            Self::About => "settings.musicSource.navAboutDesc",
-        }
-    }
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Appearance => "TD-Palette",
-            Self::Playlist => "TD-PlayCircle",
-            Self::Effects => "TD-Audio",
-            Self::Hotkeys => "TD-Keyboard",
-            Self::Plugins => "TD-TreeRoundDot",
-            Self::Music => "TD-Music",
-            Self::Storage => "TD-Save",
-            Self::About => "TD-InfoCircle",
         }
     }
 }
@@ -131,13 +105,24 @@ pub(super) fn font_input_content(value: &str) -> InputContent {
     content
 }
 
+/// The sections of the settings page, in the order of its chips.
+const SECTIONS: [Category; 4] = [
+    Category::Appearance,
+    Category::Playlist,
+    Category::Storage,
+    Category::Hotkeys,
+];
+
+/// The content width from which the cards of a section stand in two columns.
+const TWO_COLUMNS_FROM: f32 = 900.;
+
 pub(super) struct SettingsUi {
-    pub category: Category,
-    pub compact_detail: bool,
-    compact_list_scroll: ScrollHandle,
-    /// One scroll position per category, kept while the page is open (`scrollPositions`).
+    /// The settings page scrolls as one; the other pages keep a position per category.
+    pub page_scroll: ScrollHandle,
+    /// The section the page shows, an index into `SECTIONS`.
+    pub section: usize,
+    /// One scroll position per page, kept while the page is open (`scrollPositions`).
     pub scrolls: [ScrollHandle; 8],
-    pub pills: ScrollHandle,
     pub language: Entity<SelectState<Vec<Choice>>>,
     pub lyric_family: Entity<InputState>,
     pub font_menu_open: bool,
@@ -383,11 +368,9 @@ impl SettingsUi {
         );
         (
             Self {
-                category: Category::Appearance,
-                compact_detail: true,
-                compact_list_scroll: ScrollHandle::new(),
+                page_scroll: ScrollHandle::new(),
+                section: 0,
                 scrolls: std::array::from_fn(|_| ScrollHandle::new()),
-                pills: ScrollHandle::new(),
                 language,
                 lyric_family,
                 font_menu_open: false,
@@ -451,7 +434,7 @@ impl Mio {
         };
         DropdownStyle {
             surface: div()
-                .bg(color(mode, "--td-bg-color-container"))
+                .bg(color(mode, "--mobile-glass-bg-strong"))
                 .rounded(px(6.))
                 .shadow(shadows)
                 .style()
@@ -480,204 +463,6 @@ impl Mio {
             spacing: px(2.),
             offset: px(8.),
             show_check: false,
-        }
-    }
-
-    /// Opens the settings page on a category (`router.push({ path: '/settings', query })`).
-    pub(super) fn open_settings(&mut self, category: Category, cx: &mut Context<Self>) {
-        if self.navigation.current() != Page::Appearance {
-            // A fresh visit starts at the top of every category.
-            for scroll in &self.settings_ui.scrolls {
-                scroll.set_offset(point(px(0.), px(0.)));
-            }
-        }
-        self.settings_ui.category = category;
-        self.settings_ui.compact_detail = true;
-        self.go(Page::Appearance, cx);
-    }
-
-    pub(super) fn open_compact_settings(&mut self, cx: &mut Context<Self>) {
-        self.set_font_menu_open(false, cx);
-        self.settings_ui.compact_detail = false;
-        self.go(Page::Appearance, cx);
-    }
-
-    fn compact_settings_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_font_menu_open(false, cx);
-        if self.settings_ui.compact_detail {
-            self.settings_ui.compact_detail = false;
-            cx.notify();
-        } else {
-            self.navigate_history(false, window, cx);
-        }
-    }
-
-    fn compact_settings_root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.settings_ui.category == Category::Hotkeys {
-            self.settings_ui.compact_detail = false;
-        }
-        let mode = self.ui_colors();
-        let gutter = (f32::from(window.viewport_size().width) * 0.04).clamp(16., 24.);
-        let detail = self.settings_ui.compact_detail;
-        let category = self.settings_ui.category;
-        let header = div()
-            .id("settings-header")
-            .test_support()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(gutter))
-            .py(px(10.))
-            .bg(color(mode, "--mobile-glass-bg-strong"))
-            .on_mouse_down(MouseButton::Left, |event, window, _| {
-                if !window.default_prevented() {
-                    crate::platform::titlebar_mouse_down(window, event.click_count);
-                }
-            })
-            .child(
-                control("back", "NavigateBefore", self.t("common.back"), mode, cx)
-                    .disabled(!detail && !self.navigation.can_back())
-                    .size(px(36.))
-                    .icon(glyph("xiangzuo"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.compact_settings_back(window, cx);
-                    })),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(18.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t(if detail {
-                        category.label_key()
-                    } else {
-                        "settings.title"
-                    })),
-            );
-        let body = if detail {
-            let content = self.settings_category(category, true, window, cx);
-            div()
-                .id(("settings-panel", category.index()))
-                .test_support()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.settings_ui.scrolls[category.index()])
-                .p(px(gutter))
-                .child(content)
-                .into_any_element()
-        } else {
-            let rows: Vec<_> = Category::ALL
-                .into_iter()
-                .filter(|category| *category != Category::Hotkeys)
-                .map(|category| {
-                    gpui_kit::base::Button::new(SharedString::from(format!(
-                        "compact-settings-category-{}",
-                        category.index()
-                    )))
-                    .accessibility_label(self.t(category.label_key()))
-                    .w_full()
-                    .min_h(px(76.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .p(px(14.))
-                    .text_left()
-                    .rounded(px(16.))
-                    .border_1()
-                    .border_color(color(mode, "--mobile-glass-border"))
-                    .bg(color(mode, "--mobile-glass-bg"))
-                    .hover(move |style| style.bg(color(mode, "--settings-nav-hover-bg")))
-                    .child(icon(category.icon()).size(px(22.)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(self.t(category.label_key())),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .line_height(relative(1.4))
-                                    .text_color(color(mode, "--td-text-color-secondary"))
-                                    .child(self.t(category.description_key())),
-                            ),
-                    )
-                    .child(glyph("xiangyou").size(px(16.)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.switch_category(category, cx);
-                        this.settings_ui.compact_detail = true;
-                        cx.notify();
-                    }))
-                })
-                .collect();
-            div()
-                .id("settings-category-list")
-                .test_support()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.settings_ui.compact_list_scroll)
-                .p(px(gutter))
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .children(rows)
-                .into_any_element()
-        };
-        if window.focused(cx).is_none() {
-            self.player_focus.focus(window, cx);
-        }
-        div()
-            .id("settings-root")
-            .size_full()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .text_size(px(14.))
-            .line_height(relative(1.6))
-            .text_color(color(mode, "--td-text-color-primary"))
-            .bg(self.compact_page_background())
-            .child(header)
-            .child(body)
-            .into_any_element()
-    }
-
-    pub(super) fn compact_settings_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if event.keystroke.key == "escape" && !self.settings_ui.font_menu_open {
-            self.compact_settings_back(window, cx);
-        } else if event.keystroke.modifiers.alt
-            && event.keystroke.key == "o"
-            && self.settings_ui.compact_detail
-            && self.settings_ui.category == Category::Playlist
-        {
-            self.toggle_audio_ab(window, cx);
-        } else {
-            return false;
-        }
-        true
-    }
-
-    fn switch_category(&mut self, category: Category, cx: &mut Context<Self>) {
-        if self.settings_ui.category != category {
-            self.set_font_menu_open(false, cx);
-            self.settings_ui.category = category;
-            cx.notify();
         }
     }
 
@@ -738,81 +523,42 @@ impl Mio {
         cx.notify();
     }
 
-    /// Window buttons in the chosen title bar style (`TitleBarControls`).
-    pub(super) fn window_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mode = self.ui_colors();
-        if !self.app_settings.traffic_light {
-            // `TitleBarControls.vue`: 2.25rem buttons with a 0.25rem corner, 1.125rem glyphs,
-            // 0.125rem apart; the close button turns red under the pointer.
-            let window_button = |id: &'static str,
-                                 name: &'static str,
-                                 glyph_name: &'static str,
-                                 label: String,
-                                 cx: &mut Context<Self>| {
-                control(id, name, label, mode, cx)
-                    .icon(glyph(glyph_name).size(rems(1.125)))
-                    .w(rems(2.25))
-                    .h(rems(2.25))
-                    .rounded(px(4.))
-            };
-            return div()
-                .flex()
-                .items_center()
-                .gap(rems(0.125))
-                .child(
-                    window_button(
-                        "minimize",
-                        "WindowMinimize",
-                        "zuixiaohua",
-                        self.t("common.titleBar.minimize"),
-                        cx,
-                    )
-                    .on_click(|_, window, _| window.minimize_window()),
-                )
-                .child(
-                    window_button(
-                        "maximize",
-                        "WindowMaximize",
-                        "a-tingzhiwukuang",
-                        self.t("common.titleBar.maximize"),
-                        cx,
-                    )
-                    .on_click(|_, window, _| window.zoom_window()),
-                )
-                .child(
-                    window_button(
-                        "close",
-                        "WindowClose",
-                        "a-quxiaoguanbi",
-                        self.t("common.titleBar.close"),
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-                )
-                .into_any_element();
-        }
+    /// The window's traffic lights, at the top-left of every wide desktop window. They
+    /// are the only window buttons, on every platform.
+    pub(super) fn traffic_lights(&self, cx: &mut Context<Self>) -> AnyElement {
         let light =
             |id: &'static str, label: String, base: u32, hover: u32| -> gpui_kit::base::Button {
                 gpui_kit::base::Button::new(id)
                     .accessibility_label(label)
-                    .size(rems(2.25))
+                    .size(px(20.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(999.))
+                    .rounded_full()
+                    .cursor_pointer()
                     .group(id)
                     .child(
                         div()
-                            .size(px(16.))
-                            .rounded(px(999.))
+                            .size(px(12.))
+                            .rounded_full()
                             .bg(rgb(base))
                             .group_hover(id, move |style| style.bg(rgb(hover))),
                     )
             };
         div()
+            .id("traffic-lights")
+            .test_support()
+            .absolute()
+            // Centred over the 80px rail, above the destinations.
+            .top(px(12.))
+            .left(px(10.))
             .flex()
-            .items_center()
-            .gap(rems(0.125))
+            // The window drag handles underneath must not see these presses.
+            .occlude()
+            .child(
+                light("close", self.t("common.titleBar.close"), 0xff5f57, 0xff3b30)
+                    .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
+            )
             .child(
                 light(
                     "minimize",
@@ -831,336 +577,121 @@ impl Mio {
                 )
                 .on_click(|_, window, _| window.zoom_window()),
             )
-            .child(
-                light("close", self.t("common.titleBar.close"), 0xff5f57, 0xff3b30)
-                    .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
-            )
             .into_any_element()
     }
 
-    /// The settings page, replacing the whole window.
-    pub(super) fn settings_root(
+    /// The settings page: a strip of chips, one per section, and the section that is picked.
+    /// On a wide window the cards of a section stand side by side.
+    pub(super) fn settings_page(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if f32::from(window.viewport_size().width) <= 768. {
-            return self.compact_settings_root(window, cx);
-        }
         let mode = self.ui_colors();
-        let narrow = f32::from(window.viewport_size().width) <= 768.;
-        let gutter = (f32::from(window.viewport_size().width) * 0.04).clamp(16., 24.);
-        // The hotkeys category is not offered on narrow windows.
-        if narrow && self.settings_ui.category == Category::Hotkeys {
-            self.settings_ui.category = Category::Appearance;
-        }
-        let active = self.settings_ui.category;
-        let categories: Vec<Category> = Category::ALL
-            .into_iter()
-            .filter(|c| !(narrow && *c == Category::Hotkeys))
-            .collect();
-        let header = div()
-            .id("settings-header")
-            .test_support()
-            .flex_shrink_0()
+        let content_width =
+            f32::from(window.viewport_size().width) - crate::skin::glass::SIDEBAR_WIDTH;
+        let columns = content_width >= TWO_COLUMNS_FROM;
+        // The shortcut cards stand one under the other; their rows need more room to stand two
+        // to a line.
+        let wide = content_width >= 1080.;
+        let active = self.settings_ui.section.min(SECTIONS.len() - 1);
+        let mut chips = div()
+            .relative()
             .flex()
-            .items_center()
-            .gap(rems(0.25))
-            .when(narrow, |h| h.px(px(gutter)).py(px(10.)))
-            .when(!narrow, |h| h.p(rems(1.5)))
-            .bg(color(mode, "--settings-header-bg"))
-            .when(narrow, |header| {
-                header.bg(color(mode, "--mobile-glass-bg-strong"))
-            })
-            .on_mouse_down(MouseButton::Left, |event, window, _| {
-                if !window.default_prevented() {
-                    crate::platform::titlebar_mouse_down(window, event.click_count);
-                }
-            })
+            .flex_shrink_0()
+            .gap(px(2.))
+            .p(px(3.))
+            .rounded_full()
+            .bg(white().opacity(0.07))
+            .border_1()
+            .border_color(white().opacity(0.14))
+            .child(self.pills.settings.slider(999.));
+        for (index, category) in SECTIONS.into_iter().enumerate() {
+            let selected = index == active;
+            chips = chips.child(
+                gpui_kit::base::Button::new(SharedString::from(format!("settings-jump-{index}")))
+                    .accessibility_label(self.t(category.label_key()))
+                    .relative()
+                    .h(px(26.))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color(
+                        mode,
+                        if selected {
+                            "--td-text-color-primary"
+                        } else {
+                            "--td-text-color-secondary"
+                        },
+                    ))
+                    .when(selected, |chip| chip.child(self.pills.settings.mark()))
+                    .child(self.t(category.label_key()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.settings_ui.section != index {
+                            this.set_font_menu_open(false, cx);
+                            this.settings_ui.section = index;
+                            // Each section starts at its top.
+                            this.settings_ui
+                                .page_scroll
+                                .set_offset(point(px(0.), px(0.)));
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        // Only the picked section is built.
+        let groups = match SECTIONS[active] {
+            Category::Appearance => self.appearance_groups(columns, cx),
+            Category::Playlist => self.playback_groups(columns, cx),
+            Category::Storage => self.storage_groups(columns, window, cx),
+            _ => self.hotkey_groups(wide, cx),
+        };
+        div()
+            .id("settings-page")
+            .test_support()
+            .size_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .px(px(28.))
+            .pt(px(10.))
+            .text_size(px(14.))
+            .line_height(relative(1.6))
+            .text_color(color(mode, "--td-text-color-primary"))
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
-                    .gap(rems(0.25))
-                    .flex_1()
-                    .child(
-                        control("back", "NavigateBefore", self.t("common.back"), mode, cx)
-                            .disabled(!self.navigation.can_back())
-                            .size(rems(2.25))
-                            .icon(glyph("xiangzuo"))
-                            .with_size(gpui_kit::component::Size::Size(window.rem_size() * 1.5))
-                            .when(narrow, |button| button.size(px(36.)))
-                            .mr(rems(0.5))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.navigate_history(false, window, cx);
-                            })),
-                    )
+                    .justify_between()
+                    .gap(px(12.))
+                    .mb(px(10.))
                     .child(
                         div()
-                            .text_size(rems(0.875))
-                            .font_weight(FontWeight::MEDIUM)
-                            .line_height(relative(1.2))
-                            .text_color(color(mode, "--td-text-color-primary"))
+                            .text_size(px(22.))
+                            .line_height(relative(1.3))
+                            .font_weight(FontWeight::BOLD)
                             .child(self.t("settings.title")),
-                    ),
+                    )
+                    .child(chips),
             )
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(rems(0.125))
-                    .child(
-                        control(
-                            "settings",
-                            "Settings",
-                            self.t("common.titleBar.settings"),
-                            mode,
-                            cx,
-                        )
-                        .size(rems(2.25))
-                        .icon(glyph("shezhi"))
-                        .with_size(gpui_kit::component::Size::Size(window.rem_size() * 1.5))
-                        .when(narrow, |button| button.size(px(36.)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_settings(Category::Appearance, cx)
-                        })),
-                    )
-                    .when(!narrow, |controls| {
-                        controls
-                            .child(
-                                div()
-                                    .w(px(1.))
-                                    .h(px(16.))
-                                    .mx(px(3.))
-                                    .bg(color(mode, "--td-border-level-1-color")),
-                            )
-                            .child(self.window_buttons(cx))
-                    }),
-            );
-        let nav_item = |category: Category, cx: &mut Context<Self>| {
-            let selected = category == active;
-            let label = self.t(category.label_key());
-            let description = self.t(category.description_key());
-            div()
-                .id(("settings-nav", category.index()))
-                .flex()
-                .items_center()
-                .gap(rems(0.75))
-                .when(!narrow, |item| {
-                    item.px(rems(1.5))
-                        // WebKit's line boxes and padding land on whole/half CSS pixels.
-                        .pt(px((f32::from(window.rem_size()) * 0.875 * 2.).floor() / 2.))
-                        .pb(px((f32::from(window.rem_size()) * 0.875 * 2.).ceil() / 2.))
-                        .mt(px(5.))
-                        .border_l(px(3.))
-                        .rounded(px(5.))
-                        .border_color(if selected {
-                            color(mode, "--settings-nav-active-border")
-                        } else {
-                            transparent_black()
-                        })
-                })
-                .when(narrow, |item| {
-                    item.flex_shrink_0()
-                        .h(px(44.))
-                        .px(px(12.))
-                        .rounded(px(20.))
-                        .border_1()
-                        .border_color(if selected {
-                            color(mode, "--settings-nav-active-border")
-                        } else {
-                            color(mode, "--mobile-glass-border")
-                        })
-                })
-                // WebKit's system CJK fallback advances 13.895px at 14px; native shaping
-                // otherwise widens every pill and accumulates horizontal drift.
-                .when(
-                    narrow && !self.english && cfg!(target_os = "macos"),
-                    |item| item.w(px(58. + label.chars().count() as f32 * 13.895)),
-                )
-                .cursor_pointer()
-                .bg(if selected {
-                    color(mode, "--settings-nav-active-bg")
-                } else if narrow {
-                    color(mode, "--mobile-glass-bg")
-                } else {
-                    transparent_black()
-                })
-                .hover(move |style| {
-                    if selected {
-                        style
-                    } else {
-                        style.bg(color(mode, "--settings-nav-hover-bg"))
-                    }
-                })
-                .child(
-                    icon(category.icon())
-                        .size(px(20.))
-                        .flex_shrink_0()
-                        .text_color(color(
-                            mode,
-                            if selected {
-                                "--settings-nav-icon-active"
-                            } else {
-                                "--settings-nav-icon-color"
-                            },
-                        )),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(".SystemUIFont")
-                        .when(narrow, |content| content.relative().top(px(-1.5)))
-                        .child(
-                            div()
-                                .text_size(px(f32::from(window.rem_size()) * 0.875
-                                    - if !narrow && cfg!(target_os = "macos") {
-                                        0.28
-                                    } else {
-                                        0.
-                                    }))
-                                .font_weight(if narrow && selected {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::MEDIUM
-                                })
-                                .when(!narrow, |label| label.mb(rems(0.125)))
-                                .when(narrow, |label| label.whitespace_nowrap())
-                                .line_height(px(if narrow {
-                                    14.
-                                } else {
-                                    (f32::from(window.rem_size()) * 0.875 * 1.6).floor()
-                                }))
-                                .text_color(color(
-                                    mode,
-                                    if narrow && selected {
-                                        "--settings-nav-label-active"
-                                    } else {
-                                        "--settings-nav-label-color"
-                                    },
-                                ))
-                                .child(label),
-                        )
-                        .when(!narrow, |content| {
-                            content.child(
-                                div()
-                                    // Match the measured system-fallback em metrics while keeping
-                                    // the original line boxes and wrapping width.
-                                    .text_size(px(f32::from(window.rem_size()) * 0.75
-                                        - if cfg!(target_os = "macos") { 0.28 } else { 0. }))
-                                    .line_height(px(
-                                        (f32::from(window.rem_size()) * 0.75 * 1.3).floor()
-                                    ))
-                                    .text_color(color(mode, "--settings-nav-desc-color"))
-                                    .child(description),
-                            )
-                        }),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.switch_category(category, cx)))
-        };
-        let items: Vec<_> = categories.iter().map(|c| nav_item(*c, cx)).collect();
-        let sidebar = if narrow {
-            div()
-                .id("settings-sidebar")
-                .test_support()
-                .flex_shrink_0()
-                .w_full()
-                .px(px(gutter))
-                .pt(px(6.))
-                .pb(px(8.))
-                .child(
-                    div()
-                        .id("settings-pills")
-                        .flex()
-                        .gap(px(6.))
-                        .pt(px(2.))
-                        .pb(px(6.))
-                        .w_full()
-                        .overflow_x_scroll()
-                        .track_scroll(&self.settings_ui.pills)
-                        .children(items),
-                )
-        } else {
-            div()
-                .id("settings-sidebar")
-                .test_support()
-                .flex_shrink_0()
-                .w(px(280.))
-                .h_full()
-                .px(px(5.))
-                .pb(px(5.))
-                .bg(color(mode, "--settings-sidebar-bg"))
-                .overflow_y_scroll()
-                .children(items)
-        };
-        let content = self.settings_category(active, narrow, window, cx);
-        let panel = div()
-            .id(("settings-panel", active.index()))
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.settings_ui.scrolls[active.index()])
-            .bg(color(mode, "--settings-main-bg"))
-            .when(narrow, |panel| {
-                panel
-                    .border_1()
-                    .border_color(color(mode, "--mobile-glass-border"))
-                    .rounded(px(22.))
-                    .p(px(10.))
-                    // Original panel padding includes the mobile player and navigation inset.
-                    .pb(px(mio_tokens::player_height(f32::from(
-                        window.viewport_size().height,
-                    )) + 74.
-                        + 12.))
-                    .bg(color(mode, "--mobile-glass-bg"))
-            })
-            .child(content);
-        // Alt+O switches the A/B output devices while the playback category shows.
-        if window.focused(cx).is_none() {
-            self.player_focus.focus(window, cx);
-        }
-        div()
-            .id("settings-root")
-            .track_focus(&self.player_focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.modifiers.alt
-                    && event.keystroke.key == "o"
-                    && this.settings_ui.category == Category::Playlist
-                {
-                    this.toggle_audio_ab(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .size_full()
-            .rounded(px(20.))
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .text_size(px(14.))
-            .font_weight(FontWeight::NORMAL)
-            .line_height(relative(1.6))
-            .text_color(color(mode, "--td-text-color-primary"))
-            .bg(color(mode, "--settings-main-bg"))
-            .when(narrow, |root| root.bg(self.compact_page_background()))
-            .child(header)
-            .child(
-                div()
+                    .id("settings-scroll")
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .when(narrow, |layout| layout.flex_col())
-                    .overflow_hidden()
-                    .child(sidebar)
+                    .overflow_y_scroll()
+                    .track_scroll(&self.settings_ui.page_scroll)
                     .child(
                         div()
-                            .id("settings-content")
-                            .test_support()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .p(px(if narrow { 0. } else { 10. }))
-                            .when(narrow, |c| c.px(px(gutter)))
-                            .child(panel),
+                            .id(("settings-section", active))
+                            .w_full()
+                            .children(groups),
                     ),
             )
             .into_any_element()
@@ -1170,12 +701,7 @@ impl Mio {
 // Building blocks shared by the categories.
 impl Mio {
     /// `.setting-group`: a bordered card; `title` is its `h3`.
-    pub(super) fn setting_group(
-        &self,
-        id: &'static str,
-        title: Option<String>,
-        narrow: bool,
-    ) -> Stateful<Div> {
+    pub(super) fn setting_group(&self, id: &'static str, title: Option<String>) -> Stateful<Div> {
         let mode = self.ui_colors();
         div()
             .id(id)
@@ -1183,24 +709,19 @@ impl Mio {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .p(px(if narrow { 14. } else { 24. }))
-            .mb(px(if narrow { 10. } else { 24. }))
-            .rounded(px(if narrow { 16. } else { 12. }))
+            .px(px(18.))
+            .py(px(12.))
+            .mb(px(10.))
+            .rounded(px(16.))
             .border_1()
             .border_color(color(mode, "--settings-group-border"))
-            .bg(color(mode, "--settings-group-bg"))
-            .shadow(vec![BoxShadow {
-                color: color(mode, "--settings-group-shadow"),
-                offset: point(px(0.), px(1.)),
-                blur_radius: px(3.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .bg(crate::skin::glass::panel_fill(false))
+            .shadow(crate::skin::glass::panel_shadow())
             .when_some(title, |group, title| {
                 group.child(
                     div()
-                        .mb(px(8.))
-                        .text_size(px(if narrow { 16. } else { 18. }))
+                        .mb(px(4.))
+                        .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .line_height(relative(1.35))
                         .text_color(color(mode, "--td-text-color-primary"))
@@ -1210,12 +731,7 @@ impl Mio {
     }
 
     /// `t-card` with a title (the appearance section's cards).
-    pub(super) fn setting_card(
-        &self,
-        id: &'static str,
-        title: String,
-        narrow: bool,
-    ) -> Stateful<Div> {
+    pub(super) fn setting_card(&self, id: &'static str, title: String) -> Stateful<Div> {
         let mode = self.ui_colors();
         div()
             .id(id)
@@ -1223,18 +739,19 @@ impl Mio {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .rounded(px(if narrow { 16. } else { 6. }))
+            .rounded(px(16.))
             .border_1()
-            .border_color(color(mode, "--td-border-level-2-color"))
-            .bg(color(mode, "--td-bg-color-container"))
+            .border_color(color(mode, "--settings-group-border"))
+            .bg(crate::skin::glass::panel_fill(false))
+            .shadow(crate::skin::glass::panel_shadow())
             .child(
                 div()
-                    .px(px(if narrow { 14. } else { 24. }))
-                    .pt(px(if narrow { 14. } else { 16. }))
-                    .pb(px(if narrow { 8. } else { 16. }))
-                    .text_size(px(16.))
+                    .px(px(18.))
+                    .pt(px(12.))
+                    .pb(px(4.))
+                    .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(px(24.))
+                    .line_height(px(22.))
                     .text_color(color(mode, "--td-text-color-primary"))
                     .child(title),
             )
@@ -1247,73 +764,44 @@ impl Mio {
         title: String,
         description: Option<String>,
         control: AnyElement,
-        narrow: bool,
     ) -> Stateful<Div> {
         let mode = self.ui_colors();
         div()
             .id(id)
             .w_full()
-            .mt(px(12.))
             .flex()
-            .when(narrow, |item| item.flex_col().items_start().gap(px(10.)))
-            .when(!narrow, |item| {
-                item.items_center().justify_between().gap(px(16.))
-            })
-            .px(px(if narrow { 12. } else { 16. }))
-            .py(px(if narrow { 10. } else { 14. }))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(color(mode, "--settings-feature-border"))
-            .bg(color(mode, "--settings-feature-bg"))
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .py(px(9.))
+            .border_t_1()
+            .border_color(color(mode, "--td-border-level-1-color"))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(px(1.))
                     .child(
                         div()
-                            .text_size(px(15.2))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(relative(1.2))
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .line_height(relative(1.25))
                             .text_color(color(mode, "--settings-text-primary"))
                             .child(title),
                     )
                     .when_some(description, |info, description| {
                         info.child(
                             div()
-                                .text_size(px(12.8))
-                                .line_height(relative(1.2))
+                                .text_size(px(11.5))
+                                .line_height(relative(1.3))
                                 .text_color(color(mode, "--settings-text-secondary"))
                                 .child(description),
                         )
                     }),
             )
             .child(div().flex_shrink_0().child(control))
-    }
-
-    /// The label above a control inside a card (`.setting-label` of the appearance section).
-    pub(super) fn setting_label(&self, title: String, description: String, narrow: bool) -> Div {
-        let mode = self.ui_colors();
-        div()
-            .mb(px(if narrow { 12. } else { 16. }))
-            .child(
-                div()
-                    .mb(px(4.))
-                    .text_size(px(14.))
-                    .line_height(px(if narrow { 18. } else { 22. }))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color(mode, "--td-text-color-primary"))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(if narrow { 17. } else { 22. }))
-                    .text_color(color(mode, "--td-text-color-secondary"))
-                    .child(description),
-            )
     }
 }
 

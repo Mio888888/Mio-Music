@@ -26,6 +26,8 @@ pub(super) struct SingerView {
     pub tab: SingerTab,
     pub scroll: UniformListScrollHandle,
     pub albums_scroll: ScrollHandle,
+    /// The header has shrunk to one row because the open list is scrolled down.
+    compact: bool,
     revision: u64,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -54,6 +56,7 @@ impl SingerView {
             tab: SingerTab::Songs,
             scroll: UniformListScrollHandle::new(),
             albums_scroll: ScrollHandle::new(),
+            compact: false,
             revision: 0,
             cancel: None,
         }
@@ -132,6 +135,7 @@ impl Mio {
         state.more_error = None;
         state.albums = Remote::Idle;
         state.tab = SingerTab::Songs;
+        state.compact = false;
         state.header = Some(reference);
         state
             .scroll
@@ -293,10 +297,32 @@ impl Mio {
 
     fn switch_singer_tab(&mut self, tab: SingerTab, cx: &mut Context<Self>) {
         self.song_view.singer.tab = tab;
+        self.song_view.singer.compact = false;
         if tab == SingerTab::Albums {
             self.load_singer_albums(cx);
         }
         cx.notify();
+    }
+
+    /// Shrinks the header once the open list is well scrolled and restores it near the top.
+    /// Only lists long enough to stay scrolled in the taller viewport shrink it, so the
+    /// two layouts cannot flip back and forth.
+    fn track_singer_header(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.song_view.singer;
+        let handle = match state.tab {
+            SingerTab::Songs => state.scroll.0.borrow().base_handle.clone(),
+            SingerTab::Albums => state.albums_scroll.clone(),
+        };
+        let offset = handle.offset().y;
+        let compact = if state.compact {
+            offset < px(-20.)
+        } else {
+            offset < px(-100.) && handle.max_offset().y > px(260.)
+        };
+        if compact != state.compact {
+            state.compact = compact;
+            cx.notify();
+        }
     }
 
     /// An album card opens the list page with the album's ID, as the original routes it
@@ -370,13 +396,13 @@ impl Mio {
 
     pub(super) fn singer_page(
         &self,
-        narrow: bool,
         width: f32,
-        rem: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mode = self.ui_colors();
         let state = &self.song_view.singer;
+        let compact = state.compact;
         let reference = state.header.clone();
         let name = state
             .profile
@@ -394,154 +420,123 @@ impl Mio {
             .profile
             .as_ref()
             .and_then(|p| p.avatar.clone())
-            .map(ImageSource::from)
-            .unwrap_or_else(|| ImageSource::from("images/default-cover.png"));
-        let avatar_size = if narrow { 112. } else { 100. };
+            .map(ImageSource::from);
+        // The blurred wash behind the header shares the avatar's image cache.
+        let backdrop = match &avatar {
+            Some(ImageSource::Resource(resource)) => window
+                .use_asset::<gpui_kit::ImgResourceLoader>(resource, cx)
+                .and_then(|image| image.ok()),
+            _ => None,
+        };
+        let avatar = avatar.unwrap_or_else(|| ImageSource::from("images/default-cover.png"));
+        let side = if compact {
+            52.
+        } else if width <= 1120. {
+            132.
+        } else {
+            176.
+        };
         let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
+        let placeholder = color(mode, "--td-text-color-placeholder");
         let brand = color(mode, "--td-brand-color");
 
-        let mut info = div()
-            .flex_1()
+        let counts = state.profile.as_ref().map(|profile| {
+            [
+                self.t("music.singer.songCount")
+                    .replace("{count}", &profile.music_count.to_string()),
+                self.t("music.singer.albumCount")
+                    .replace("{count}", &profile.album_count.to_string()),
+            ]
+        });
+        let desc = state
+            .profile
+            .as_ref()
+            .map(|p| p.desc.clone())
+            .filter(|desc| !desc.is_empty() && !compact);
+        let information = div()
             .min_w_0()
             .flex()
             .flex_col()
-            .when(narrow, |info| info.items_center().text_center())
+            .gap(px(if compact { 2. } else { 8. }))
             .child(
                 div()
-                    .mb(px(4.))
-                    .text_size(px(if narrow {
-                        (width * 0.09).clamp(32., 41.6)
-                    } else {
-                        22.
-                    }))
-                    .when(narrow, |name| name.line_height(relative(1.1)))
+                    .w_full()
+                    .truncate()
+                    .text_size(px(if compact { 17. } else { 30. }))
+                    .line_height(relative(1.3))
                     .font_weight(FontWeight::BOLD)
                     .text_color(primary)
-                    .when(!narrow, |name| name.truncate())
-                    .child(name.clone()),
-            );
-        if let Some(profile) = &state.profile {
-            info = info.child(
-                div()
-                    .mb(px(4.))
-                    .text_size(px(13.))
-                    .text_color(secondary)
-                    .child(format!(
-                        "{} · {}",
-                        self.t("music.singer.songCount")
-                            .replace("{count}", &profile.music_count.to_string()),
-                        self.t("music.singer.albumCount")
-                            .replace("{count}", &profile.album_count.to_string()),
-                    )),
-            );
-            if !profile.desc.is_empty() {
-                info = info.child(
+                    .child(name),
+            )
+            .when_some(counts, |info, counts| {
+                if compact {
+                    info.child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(placeholder)
+                            .child(counts.join(" · ")),
+                    )
+                } else {
+                    info.child(div().flex().gap(px(8.)).children(counts.map(|count| {
+                        div()
+                            .px(px(10.))
+                            .h(px(24.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(white().opacity(0.12))
+                            .text_size(px(12.))
+                            .text_color(secondary)
+                            .child(count)
+                    })))
+                }
+            })
+            .when_some(desc, |info, desc| {
+                info.child(
                     div()
-                        .mt(px(4.))
+                        .w_full()
                         .overflow_hidden()
-                        .line_clamp(if narrow { 3 } else { 2 })
-                        .text_size(px(if narrow { 13.6 } else { 12. }))
-                        .text_color(color(mode, "--td-text-color-placeholder"))
-                        .child(profile.desc.clone()),
-                );
-            }
-        }
+                        .line_clamp(2)
+                        .text_size(px(12.))
+                        .line_height(relative(1.5))
+                        .text_color(placeholder)
+                        .child(desc),
+                )
+            });
+
         let can_play = matches!(&state.songs, Remote::Ready(songs) if !songs.is_empty())
             && self.online.is_some();
-        if can_play {
-            info = info.child(
-                div().mt(px(16.)).child(
-                    Button::new("singer-play-all")
-                        .primary()
-                        .accessibility_label(self.t("music.singer.playAll"))
-                        .label(self.t("music.singer.playAll"))
-                        .h(px(if narrow { 44. } else { 36. }))
-                        .px(px(24.))
-                        .rounded(px(if narrow { 12. } else { 20. }))
-                        .text_size(px(14.))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.confirm_singer_play_all(window, cx)
-                        })),
-                ),
-            );
-        }
-        let header = div()
-            .flex_shrink_0()
-            .relative()
-            .px(px(if narrow {
-                (width * 0.04).clamp(16., 24.)
-            } else {
-                24.
-            }))
-            .pt(px(if narrow {
-                (width * 0.035).clamp(14., 22.)
-            } else {
-                16.
-            }))
-            .pb(px(20.))
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(brand.opacity(0.12), 0.),
-                linear_color_stop(transparent_black(), 1.),
-            ))
-            .child(
-                div().mb(px(if narrow { 8. } else { 12. })).child(
-                    control(
-                        "singer-back",
-                        "NavigateBefore",
-                        self.t("common.back"),
-                        mode,
-                        cx,
-                    )
-                    .when(narrow, |button| button.size(px(44.)).rounded_full())
-                    .disabled(!self.navigation.can_back())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.navigate_history(false, window, cx);
-                    })),
-                ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(if narrow { 12. } else { 16. }))
-                    .when(narrow, |meta| meta.flex_col().items_center())
-                    .when(!narrow, |meta| meta.items_end())
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(px(avatar_size))
-                            .rounded(px(avatar_size / 2.))
-                            .overflow_hidden()
-                            .bg(color(mode, "--td-bg-color-secondarycontainer"))
-                            .child(
-                                img(avatar)
-                                    .size_full()
-                                    .rounded(px(avatar_size / 2.))
-                                    .object_fit(ObjectFit::Cover)
-                                    .with_fallback(|| {
-                                        img(ImageSource::from("images/default-cover.png"))
-                                            .size_full()
-                                            .object_fit(ObjectFit::Cover)
-                                            .into_any_element()
-                                    }),
-                            ),
-                    )
-                    .child(info),
-            );
+        let play = can_play.then(|| {
+            Button::new("singer-play-all")
+                .primary()
+                .accessibility_label(self.t("music.singer.playAll"))
+                .label(self.t("music.singer.playAll"))
+                .icon(glyph("bofang"))
+                .h(px(36.))
+                .min_w(px(120.))
+                .rounded(px(999.))
+                .flex_shrink_0()
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.confirm_singer_play_all(window, cx)),
+                )
+        });
 
         let albums_count = state.profile.as_ref().map(|p| p.album_count).unwrap_or(0);
+        let track = &self.pills.singer;
         let tabs = div()
-            .flex_shrink_0()
+            .relative()
             .flex()
-            .gap(px(if narrow { 12. } else { 24. }))
-            .px(px(if narrow {
-                (width * 0.04).clamp(16., 24.)
-            } else {
-                24.
-            }))
-            .border_b_1()
-            .border_color(color(mode, "--td-border-level-1-color"))
+            .flex_shrink_0()
+            .gap(px(4.))
+            .p(px(3.))
+            .rounded_full()
+            .bg(white().opacity(0.07))
+            .border_1()
+            .border_color(white().opacity(0.14))
+            .child(track.slider(999.))
             .children(
                 [SingerTab::Songs, SingerTab::Albums]
                     .into_iter()
@@ -561,19 +556,119 @@ impl Mio {
                         })
                         .accessibility_label(label.clone())
                         .aria_selected(selected)
-                        .px(px(0.))
-                        .py(px(10.))
-                        .min_h(px(if narrow { 44. } else { 0. }))
-                        .text_size(px(if narrow { 15. } else { 14. }))
-                        .text_color(if selected { brand } else { secondary })
-                        .border_b(px(2.))
-                        .border_color(if selected { brand } else { transparent_black() })
+                        .relative()
+                        .h(px(28.))
+                        .px(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if selected { primary } else { secondary })
+                        .when(selected, |button| button.child(track.mark()))
                         .child(label)
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.switch_singer_tab(tab, cx)),
                         )
                     }),
             );
+
+        let radius = px(if compact { 20. } else { 24. });
+        let avatar = div()
+            .flex_shrink_0()
+            .relative()
+            .size(px(side))
+            .rounded_full()
+            .overflow_hidden()
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(12.), black().opacity(0.32))
+                    .blur_radius(px(28.))
+                    .spread_radius(px(-8.)),
+            ])
+            .bg(color(mode, "--td-bg-color-secondarycontainer"))
+            .child(
+                img(avatar)
+                    .size_full()
+                    .rounded_full()
+                    .object_fit(ObjectFit::Cover)
+                    .with_fallback(|| {
+                        img(ImageSource::from("images/default-cover.png"))
+                            .size_full()
+                            .rounded_full()
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
+                    }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(white().opacity(0.32)),
+            );
+        let header = div()
+            .relative()
+            .flex_shrink_0()
+            .min_w_0()
+            .overflow_hidden()
+            .mb(px(14.))
+            .p(px(if compact { 12. } else { 18. }))
+            .rounded(radius)
+            .bg(crate::skin::glass::panel_fill(false))
+            .shadow(crate::skin::glass::panel_shadow())
+            .flex()
+            .items_center()
+            .gap(px(if compact { 14. } else { 22. }))
+            .child(album_backdrop::Layer {
+                state: self.song_view.backdrop.clone(),
+                cover: backdrop,
+                frame: std::rc::Rc::new(std::cell::Cell::new(0)),
+                dark: self.mode == Mode::Dark
+                    || matches!(
+                        window.appearance(),
+                        WindowAppearance::Dark | WindowAppearance::VibrantDark
+                    ),
+                corners: Corners::all(radius),
+            })
+            // Settles the avatar's colour into the blue glass of the page.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .bg(rgba(0x1c293a52)),
+            )
+            .child(avatar);
+        let header = if compact {
+            header
+                .child(information.flex_1())
+                .children(play)
+                .child(tabs)
+        } else {
+            header.child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .min_h(px(side))
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(information)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(div().children(play))
+                            .child(tabs),
+                    ),
+            )
+        };
 
         let loading = |this: &Self| {
             div()
@@ -588,26 +683,30 @@ impl Mio {
                 .child(gpui_kit::component::spinner::Spinner::new().color(brand))
                 .child(this.t("common.loading"))
         };
-        let mut content = div()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .overflow_hidden();
+        let mut content = super::song_view::song_panel(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden(),
+        );
         content = match state.tab {
             SingerTab::Songs => match &state.songs {
                 Remote::Idle | Remote::Loading => content.child(loading(self)),
                 Remote::Failed(error) => content
                     .child(self.search_message(&self.t("music.search.searchFailed"), error, mode))
                     .child(
-                        Button::new("singer-retry")
-                            .label(self.t("common.retry"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(reference) = this.song_view.singer.header.clone() {
-                                    this.restore_singer(reference, cx);
-                                }
-                            })),
+                        div().flex().justify_center().pb(px(24.)).child(
+                            Button::new("singer-retry")
+                                .label(self.t("common.retry"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(reference) = this.song_view.singer.header.clone() {
+                                        this.restore_singer(reference, cx);
+                                    }
+                                })),
+                        ),
                     ),
                 Remote::Ready(songs) if songs.is_empty() => content.child(self.search_message(
                     &self.t("music.list.noSongs"),
@@ -617,15 +716,13 @@ impl Mio {
                 Remote::Ready(songs) => {
                     let rows = Arc::new(songs.clone());
                     let count = rows.len();
-                    let mut content = content.child(
+                    let mut content = content.child(self.online_song_columns()).child(
                         uniform_list(
                             "singer-rows",
                             count,
                             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                                 range
-                                    .map(|index| {
-                                        this.online_song_row(&rows[index], index, narrow, cx)
-                                    })
+                                    .map(|index| this.online_song_row(&rows[index], index, cx))
                                     .collect::<Vec<_>>()
                             }),
                         )
@@ -641,6 +738,7 @@ impl Mio {
                                     let full = scroll.base_handle.max_offset().y
                                         + scroll.base_handle.bounds().size.height;
                                     drop(scroll);
+                                    this.track_singer_header(cx);
                                     if bottom >= full - px(100.) {
                                         this.load_singer_songs(true, cx);
                                     }
@@ -670,7 +768,8 @@ impl Mio {
                         content = content.child(
                             div()
                                 .flex_shrink_0()
-                                .py(px(12.))
+                                .pt(px(8.))
+                                .pb(px(2.))
                                 .flex()
                                 .justify_center()
                                 .text_size(px(13.))
@@ -686,12 +785,14 @@ impl Mio {
                 Remote::Failed(error) => content
                     .child(self.search_message(&self.t("music.search.searchFailed"), error, mode))
                     .child(
-                        Button::new("singer-albums-retry")
-                            .label(self.t("common.retry"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.song_view.singer.albums = Remote::Idle;
-                                this.load_singer_albums(cx);
-                            })),
+                        div().flex().justify_center().pb(px(24.)).child(
+                            Button::new("singer-albums-retry")
+                                .label(self.t("common.retry"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.song_view.singer.albums = Remote::Idle;
+                                    this.load_singer_albums(cx);
+                                })),
+                        ),
                     ),
                 Remote::Ready(albums) if albums.is_empty() => content.child(
                     div()
@@ -704,21 +805,15 @@ impl Mio {
                         .child(self.t("music.singer.noAlbums")),
                 ),
                 Remote::Ready(albums) => {
-                    let gap = if narrow { 12. } else { 16. };
-                    let padding = if narrow {
-                        (width * 0.04).clamp(16., 24.)
-                    } else {
-                        24.
-                    };
-                    let page_padding = if narrow { 0. } else { 20. };
-                    let sidebar = if narrow { 0. } else { 15. * rem };
-                    let inner = (width - sidebar - 2. * page_padding - 2. * padding).max(1.);
-                    let min_card = if narrow { 0. } else { 140. };
-                    let columns = if narrow {
-                        2
-                    } else {
-                        ((inner + gap) / (min_card + gap)).floor().max(1.) as u16
-                    };
+                    let gap = 18.;
+                    let padding = 14.;
+                    let page_padding = 20.;
+                    let panel_padding = 6.;
+                    let sidebar = crate::skin::glass::SIDEBAR_WIDTH;
+                    let inner =
+                        (width - sidebar - 2. * (page_padding + panel_padding + padding)).max(1.);
+                    let min_card = 148.;
+                    let columns = ((inner + gap) / (min_card + gap)).floor().max(1.) as u16;
                     let card_width = (inner - gap * (columns - 1) as f32) / columns as f32;
                     content.child(
                         div()
@@ -726,13 +821,14 @@ impl Mio {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&state.albums_scroll)
+                            .on_scroll_wheel(cx.listener(|_, _, window, cx| {
+                                cx.defer_in(window, |this, _, cx| this.track_singer_header(cx));
+                            }))
                             .p(px(padding))
                             .child(div().grid().grid_cols(columns).gap(px(gap)).children(
                                 albums.iter().enumerate().map(|(index, album)| {
-                                    self.singer_album_card(
-                                        album, index, card_width, narrow, mode, cx,
-                                    )
-                                    .into_any_element()
+                                    self.singer_album_card(album, index, card_width, mode, cx)
+                                        .into_any_element()
                                 }),
                             )),
                     )
@@ -745,9 +841,9 @@ impl Mio {
             .flex()
             .flex_col()
             .overflow_hidden()
+            .p(px(20.))
             .bg(color(mode, "--search-bg"))
             .child(header)
-            .child(tabs)
             .child(content)
     }
 
@@ -756,7 +852,6 @@ impl Mio {
         album: &SingerAlbumCard,
         index: usize,
         width: f32,
-        narrow: bool,
         mode: crate::skin::Colors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -768,40 +863,55 @@ impl Mio {
             .unwrap_or_else(|| ImageSource::from("images/default-cover.png"));
         div()
             .id(SharedString::from(format!("singer-album-{index}")))
+            .relative()
             .w(px(width))
             .min_w_0()
             .flex()
             .flex_col()
             .cursor_pointer()
+            .hover(|card| card.top(px(-3.)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_singer_album(&selected, window, cx);
             }))
             .child(
                 div()
+                    .relative()
                     .w(px(width))
                     .h(px(width))
-                    .rounded(px(if narrow { 16. } else { 8. }))
+                    .rounded(px(18.))
                     .overflow_hidden()
+                    .shadow(crate::skin::glass::panel_shadow())
                     .bg(color(mode, "--td-bg-color-secondarycontainer"))
                     .child(
                         img(cover)
                             .size_full()
-                            .rounded(px(if narrow { 16. } else { 8. }))
+                            .rounded(px(18.))
                             .object_fit(ObjectFit::Cover)
                             .with_fallback(move || {
                                 img(ImageSource::from("images/default-cover.png"))
                                     .size_full()
-                                    .rounded(px(if narrow { 16. } else { 8. }))
+                                    .rounded(px(18.))
                                     .object_fit(ObjectFit::Cover)
                                     .into_any_element()
                             }),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .rounded(px(18.))
+                            .border_1()
+                            .border_color(white().opacity(0.18)),
                     ),
             )
             .child(
                 div()
-                    .mt(px(6.))
+                    .mt(px(8.))
+                    .px(px(2.))
                     .truncate()
                     .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color(mode, "--td-text-color-primary"))
                     .child(album.name.clone()),
             )
@@ -811,6 +921,7 @@ impl Mio {
                 card.child(
                     div()
                         .mt(px(2.))
+                        .px(px(2.))
                         .text_size(px(12.))
                         .text_color(color(mode, "--td-text-color-placeholder"))
                         .child(

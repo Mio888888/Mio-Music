@@ -95,52 +95,20 @@ impl Mio {
             remember,
         });
         window.open_dialog(cx, move |dialog, window, _| {
-            let narrow = window.viewport_size().width <= px(768.);
             let width = f32::from(window.viewport_size().width);
             let gutter = (width * 0.04).clamp(16., 24.);
             dialog
-                .w(px((width - 2. * gutter).min(if narrow {
-                    420.
-                } else {
-                    480.
-                })))
+                .w(px((width - 2. * gutter).min(480.)))
                 // `placement="top"`
                 .margin_top(window.viewport_size().height * 0.2)
-                .when(narrow, |dialog| dialog.bottom_offset(px(12.)))
-                .rounded(px(if narrow { 22. } else { 6. }))
+                .rounded(px(6.))
                 .p(px(0.))
                 .gap(px(0.))
-                .bg(color(
-                    colors,
-                    if narrow {
-                        "--mobile-glass-bg-strong"
-                    } else {
-                        "--td-bg-color-container"
-                    },
-                ))
-                .border_color(color(
-                    colors,
-                    if narrow {
-                        "--mobile-glass-border"
-                    } else {
-                        "--td-border-level-1-color"
-                    },
-                ))
-                .overlay_tint(color(
-                    colors,
-                    if narrow {
-                        "--mobile-scrim"
-                    } else {
-                        "--td-mask-active"
-                    },
-                ))
+                .bg(color(colors, "--mobile-glass-bg-strong"))
+                .border_color(color(colors, "--td-border-level-1-color"))
+                .overlay_tint(color(colors, "--td-mask-active"))
                 .when(cfg!(target_os = "macos"), |dialog| {
-                    dialog
-                        .overlay_filter(
-                            if narrow { 12. } else { 5. },
-                            if narrow { 1.8 } else { 1. },
-                        )
-                        .when(narrow, |dialog| dialog.surface_filter(12., 1.8, px(22.)))
+                    dialog.overlay_filter(5., 1.)
                 })
                 .close_button(false)
                 .on_ok(|_, _, _| false)
@@ -158,6 +126,7 @@ impl Mio {
             .gap(px(10.))
             .child(
                 gpui_kit::component::switch::Switch::new("close-to-tray")
+                    .color(crate::skin::glass::switch_on())
                     .checked(self.close_to_tray)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         // Only the preference changes; the first-close question stays pending
@@ -202,38 +171,21 @@ impl CloseChoice {
 }
 
 impl Render for CloseChoice {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = window.viewport_size().width <= px(768.);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let primary = color(self.colors, "--td-text-color-primary");
         let secondary = color(self.colors, "--td-text-color-secondary");
         let surface = color(self.colors, "--td-bg-color-container");
         let exit_style = ButtonCustomVariant::new(cx)
-            .color(if narrow {
-                surface.opacity(0.7)
-            } else {
-                surface
-            })
+            .color(surface)
             .foreground(primary)
             .hover(color(self.colors, "--td-bg-color-container-hover"))
             .active(color(self.colors, "--td-bg-color-container-active"));
         div()
             .relative()
-            .p(px(if narrow { 16. } else { 32. }))
-            .when(narrow, |div| div.pt(px(12.)))
+            .p(px(32.))
             .text_size(px(14.))
             .font_weight(FontWeight::NORMAL)
             .text_color(primary)
-            .when(narrow, |root| {
-                root.child(
-                    div()
-                        .w(px(38.))
-                        .h(px(4.))
-                        .mx_auto()
-                        .mb(px(12.))
-                        .rounded(px(999.))
-                        .bg(rgb(0x787880).opacity(0.36)),
-                )
-            })
             .child(
                 div()
                     .pr(px(28.))
@@ -246,11 +198,10 @@ impl Render for CloseChoice {
                 gpui_kit::base::Button::new("close-close-dialog")
                     .accessibility_label(self.t("common.titleBar.close"))
                     .absolute()
-                    .top(px(if narrow { 10. } else { 32. }))
-                    .right(px(if narrow { 10. } else { 32. }))
-                    .size(px(if narrow { 44. } else { 20. }))
-                    .rounded(px(if narrow { 999. } else { 3. }))
-                    .when(narrow, |button| button.bg(surface.opacity(0.6)))
+                    .top(px(32.))
+                    .right(px(32.))
+                    .size(px(20.))
+                    .rounded(px(3.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -261,7 +212,7 @@ impl Render for CloseChoice {
             )
             .child(
                 div()
-                    .pt(px(if narrow { 14. } else { 16. }))
+                    .pt(px(16.))
                     .line_height(px(22.))
                     .text_color(secondary)
                     .child(self.t("common.titleBar.closeQuestion")),
@@ -286,17 +237,15 @@ impl Render for CloseChoice {
                 div()
                     .flex()
                     .justify_end()
-                    .gap(px(if narrow { 16. } else { 8. }))
-                    .pt(px(if narrow { 12. } else { 24. }))
-                    .when(narrow, |div| div.flex_row_reverse())
+                    .gap(px(8.))
+                    .pt(px(24.))
                     .child(
                         Button::new("close-exit")
                             .label(self.t("common.titleBar.exitDirectly"))
                             .custom(exit_style)
                             .outline()
-                            .h(px(if narrow { 44. } else { 32. }))
-                            .rounded(px(if narrow { 12. } else { 3. }))
-                            .when(narrow, |button| button.flex_1())
+                            .h(px(32.))
+                            .rounded(px(3.))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.choose(false, window, cx)),
                             ),
@@ -306,9 +255,8 @@ impl Render for CloseChoice {
                             .label(self.t("common.titleBar.minimizeToTray"))
                             // TDesign's primary button: the theme's brand colour, solid.
                             .primary()
-                            .h(px(if narrow { 44. } else { 32. }))
-                            .rounded(px(if narrow { 12. } else { 3. }))
-                            .when(narrow, |button| button.flex_1())
+                            .h(px(32.))
+                            .rounded(px(3.))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.choose(true, window, cx)),
                             ),

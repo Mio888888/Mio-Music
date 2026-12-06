@@ -42,8 +42,7 @@ impl Spectrum {
     }
 }
 impl Mio {
-    pub(super) fn player_spectrum(&self, width: f32, height: f32) -> impl IntoElement {
-        let narrow = width <= 768.;
+    pub(super) fn player_spectrum(&self, height: f32) -> impl IntoElement {
         let shown = self.player_spectrum.shown;
         let peaks = self.player_spectrum.peaks;
         let accent = self
@@ -51,7 +50,6 @@ impl Mio {
             .map(|p| p.main)
             .unwrap_or(white().opacity(0.8));
         let idle = self.player_motion.idle_visibility;
-        let hidden = self.player_idle.hidden;
         let player_height = mio_tokens::player_height(height);
         let visible = self.audio_visualization && self.player.status == Status::Playing;
         canvas(
@@ -108,13 +106,11 @@ impl Mio {
         .absolute()
         .left_0()
         .w_full()
-        .h(px(if narrow { 38. } else { 70. }))
-        // The full player ends where the bar begins, unless the idle state has already given the
-        // bar's space back; the spectrum rides on the bar's top edge and tucks 10px behind it.
-        .bottom(px(if hidden { player_height } else { 0. }
-            - if narrow { 0. } else { 10. }
-            - player_height * idle))
-        .opacity(if narrow { 0.42 } else { 1. })
+        .h(px(70.))
+        // The spectrum rides on the bar's top edge, tucks 10px behind it and follows the bar
+        // down as it leaves.
+        .bottom(px(player_height - 10. - player_height * idle))
+        .opacity(1.)
         .into_any_element()
     }
 }

@@ -62,13 +62,18 @@ fn format_speed(speed: f64) -> String {
 }
 
 /// Original download card/empty-state glass: CSS tokens are 6px blur and 180% saturation.
-fn download_glass(mode: crate::skin::Colors, start: f32, end: f32) -> impl IntoElement {
+fn download_glass(
+    mode: crate::skin::Colors,
+    radius: f32,
+    start: f32,
+    end: f32,
+) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let corners = Corners::all(px(16.));
+            let corners = Corners::all(px(radius));
             #[cfg(target_os = "macos")]
-            window.paint_backdrop(bounds, corners, 6., 1.8);
+            window.paint_backdrop(bounds, corners, 12., 1.);
             window.paint_quad(
                 fill(
                     bounds,
@@ -377,8 +382,6 @@ impl Mio {
 
     pub(super) fn downloads_page(
         &self,
-        narrow: bool,
-        width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -442,15 +445,15 @@ impl Mio {
                 .id("dl-tabs")
                 .test_support()
                 .flex()
-                .when(narrow, |tabs| {
-                    tabs.overflow_x_scroll()
-                        .overflow_y_hidden()
-                        .restrict_scroll_to_axis()
-                        .pb(px(4.))
-                })
-                .gap(px(8.))
-                .mb(px(if narrow { 16. } else { 0. }))
+                .gap(px(4.))
+                .p(px(3.))
+                .rounded_full()
+                .bg(white().opacity(0.07))
+                .border_1()
+                .border_color(white().opacity(0.14))
                 .flex_shrink_0()
+                .relative()
+                .child(self.pills.downloads.slider(999.))
                 .children(
                     [
                         (
@@ -481,28 +484,23 @@ impl Mio {
                                     .aria_selected(selected)
                                     .accessibility_label(self.t(key))
                                     .flex_shrink_0()
-                                    .when(narrow, |tab| tab.min_h(px(44.)))
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
-                                    // 16px in the stylesheet, less the ~1.3px the labels come out wider by.
-                                    .px(px(if narrow { 18. } else { 15.35 }))
-                                    .py(px(8.))
+                                    .h(px(28.))
+                                    .px(px(14.))
                                     .rounded(px(999.))
                                     .text_size(px(13.))
                                     .line_height(px(16.))
-                                    .bg(if selected {
-                                        brand.opacity(0.15)
-                                    } else {
-                                        primary_text.opacity(0.06)
-                                    })
+                                    .relative()
                                     .hover(move |style| {
                                         style.bg(if selected {
-                                            brand.opacity(0.15)
+                                            transparent_black()
                                         } else {
                                             primary_text.opacity(0.10)
                                         })
                                     })
+                                    .when(selected, |tab| tab.child(self.pills.downloads.mark()))
                                     .text_color(if selected {
                                         brand
                                     } else {
@@ -547,34 +545,45 @@ impl Mio {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .when(narrow, |list| list.gap(px(10.)).pb(px(12.)));
+            .gap(px(10.))
+            .pt(px(3.))
+            .px(px(2.));
         if visible.is_empty() {
             list = list.child(
                 div()
                     .relative()
                     .w_full()
+                    .flex_shrink_0()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .py(px(if narrow { 48. } else { 60. }))
+                    .gap(px(16.))
+                    .py(px(56.))
                     .px(px(20.))
-                    .rounded(px(16.))
+                    .rounded(px(24.))
                     .border_1()
-                    .border_color(primary_text.opacity(0.08))
-                    .child(download_glass(mode, 0.5, 0.35))
-                    .text_color(color(mode, "--td-text-color-secondary"))
+                    .border_color(primary_text.opacity(0.12))
+                    .child(download_glass(mode, 24., 0.5, 0.35))
                     .child(
                         div()
-                            .mb(px(16.))
-                            .text_color(color(mode, "--td-text-color-placeholder"))
-                            .opacity(0.5)
-                            .child(glyph("xiazai").size(px(48.))),
+                            .size(px(64.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(white().opacity(0.12))
+                            .child(glyph("xiazai").size(px(26.))),
                     )
-                    .child(div().text_size(px(14.)).child(self.t(if searching {
-                        "download.noMatch"
-                    } else {
-                        "download.empty"
-                    }))),
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(color(mode, "--td-text-color-secondary"))
+                            .child(self.t(if searching {
+                                "download.noMatch"
+                            } else {
+                                "download.empty"
+                            })),
+                    ),
             );
         }
         let visible_is_empty = visible.is_empty();
@@ -672,7 +681,7 @@ impl Mio {
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
                     })
-                    .size(px(if narrow { 44. } else { 32. }))
+                    .size(px(32.))
                     .cursor_pointer()
                     .flex_shrink_0()
                     .rounded_full()
@@ -712,22 +721,16 @@ impl Mio {
                             "wenjianjia" => icon("Folder"),
                             _ => glyph(name),
                         }
-                        .size(px(if narrow { 16. } else { 14. })),
+                        .size(px(14.)),
                     )
             };
             let actions = div()
+                .min_w(px(70.))
+                .flex_shrink_0()
                 .flex()
                 .items_center()
-                .gap(px(if narrow { 8. } else { 6. }))
-                .when(narrow, |actions| {
-                    actions
-                        .w_full()
-                        .flex_wrap()
-                        .justify_end()
-                        .pt(px(8.))
-                        .border_t_1()
-                        .border_color(primary_text.opacity(0.06))
-                })
+                .justify_end()
+                .gap(px(6.))
                 .when(active, |row| {
                     let id = id.clone();
                     row.child(
@@ -831,7 +834,7 @@ impl Mio {
                 div()
                     .id(SharedString::from(format!("download-card-{id}")))
                     .relative()
-                    .top(px(if narrow { 0. } else { -2. * hover_amount }))
+                    .top(px(-2. * hover_amount))
                     .shadow(vec![
                         BoxShadow::new(
                             px(0.),
@@ -847,78 +850,84 @@ impl Mio {
                         });
                     })
                     .w_full()
-                    .px(px(12.))
-                    .py(px(10.))
+                    .flex_shrink_0()
+                    .px(px(14.))
+                    .py(px(11.))
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(14.))
                     .border_1()
-                    .rounded(px(16.))
+                    .rounded(px(18.))
                     .border_color(primary_text.opacity(0.10 + 0.08 * hover_amount))
-                    .child(download_glass(mode, 0.60, 0.48))
-                    .when(narrow, |row| {
-                        row.flex_col()
-                            .items_start()
-                            .p(px(14.))
-                            .gap(px(10.))
-                            .rounded(px(16.))
+                    .child(download_glass(mode, 18., 0.60, 0.48))
+                    .child({
+                        let mark = match task.status {
+                            Status::Done => icon("TD-Check"),
+                            Status::Paused => glyph("zanting"),
+                            Status::Failed(_) | Status::Cancelled => glyph("guanbi"),
+                            _ => glyph("xiazai"),
+                        }
+                        .size(px(18.))
+                        .text_color(status_color);
+                        let mark = if animate {
+                            mark.with_animation(
+                                SharedString::from(format!("download-dot-{id}")),
+                                pulse(),
+                                |mark, amount| mark.opacity(1. - 0.5 * amount),
+                            )
+                            .into_any_element()
+                        } else {
+                            mark.into_any_element()
+                        };
+                        div()
+                            .size(px(40.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(13.))
+                            .bg(status_color.opacity(0.18))
+                            .child(mark)
                     })
                     .child(
                         div()
                             .flex_1()
-                            .when(narrow, |column| column.w_full().flex_none())
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(if narrow { 10. } else { 4. }))
+                            .gap(px(4.))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(
-                                        div()
-                                            .size(px(8.))
-                                            .flex_shrink_0()
-                                            .rounded_full()
-                                            .bg(status_color)
-                                            .when(paused, |dot| dot.opacity(0.6))
-                                            .when(downloading, |dot| {
-                                                dot.shadow(vec![
-                                                    BoxShadow::new(
-                                                        px(0.),
-                                                        px(0.),
-                                                        brand.opacity(0.5),
-                                                    )
-                                                    .blur_radius(px(6.)),
-                                                ])
-                                            })
-                                            .map(|dot| {
-                                                if animate {
-                                                    dot.with_animation(
-                                                        SharedString::from(format!(
-                                                            "download-dot-{id}"
-                                                        )),
-                                                        pulse(),
-                                                        |dot, amount| {
-                                                            dot.opacity(1. - 0.5 * amount)
-                                                        },
-                                                    )
-                                                    .into_any_element()
-                                                } else {
-                                                    dot.into_any_element()
-                                                }
-                                            }),
-                                    )
-                                    .text_size(px(if narrow { 15. } else { 14. }))
-                                    .when(narrow, |title| title.line_height(px(21.)))
+                                    .text_size(px(14.))
                                     .text_color(color(mode, "--td-text-color-primary"))
                                     .child(
                                         div()
+                                            .flex_1()
                                             .min_w_0()
-                                            .when(!narrow, |title| title.truncate())
+                                            .truncate()
                                             .child(task.title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .max_w(px(260.))
+                                            .truncate()
+                                            .flex_shrink_0()
+                                            .text_right()
+                                            .text_size(px(12.))
+                                            .font_weight(FontWeight::NORMAL)
+                                            .text_color(color(
+                                                mode,
+                                                if failed {
+                                                    "--td-error-color"
+                                                } else {
+                                                    "--td-text-color-secondary"
+                                                },
+                                            ))
+                                            .child(self.task_status_text(task)),
                                     ),
                             )
                             .child(
@@ -930,17 +939,13 @@ impl Mio {
                                     .text_size(px(12.))
                                     .text_color(color(mode, "--td-text-color-secondary"))
                                     .child(
-                                        div()
-                                            .when(!narrow, |artist| {
-                                                artist.max_w(px(150.)).truncate()
-                                            })
-                                            .child(task.artist.clone()),
+                                        div().max_w(px(150.)).truncate().child(task.artist.clone()),
                                     )
                                     .child("·")
                                     .child(
                                         div()
-                                            .px(px(5.))
-                                            .rounded(px(4.))
+                                            .px(px(7.))
+                                            .rounded_full()
                                             .border_1()
                                             .border_color(primary_text.opacity(0.08))
                                             .bg(color(mode, "--td-bg-color-secondarycontainer")
@@ -960,103 +965,48 @@ impl Mio {
                                             )),
                                     ),
                             )
-                            .when(narrow && task.status == Status::Downloading, |column| {
-                                column.child(
+                            .when(task.status != Status::Done, |info| {
+                                info.child(
                                     div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .gap(px(10.))
-                                        .text_size(px(12.))
-                                        .text_color(brand)
-                                        .child(format_speed(task.speed))
-                                        .children(
-                                            task.remaining
-                                                .filter(|s| s.is_finite() && *s > 0.)
-                                                .map(|s| {
-                                                    let label = if s < 60. {
-                                                        self.t("common.unitSecond").replace(
-                                                            "{seconds}",
-                                                            &s.round().to_string(),
+                                        .h(px(5.))
+                                        .w_full()
+                                        .rounded_full()
+                                        .overflow_hidden()
+                                        .bg(primary_text.opacity(0.08))
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(relative(fraction))
+                                                .rounded_full()
+                                                .bg(download_progress_gradient(
+                                                    gradient_start,
+                                                    gradient_end,
+                                                    1.,
+                                                ))
+                                                .map(|fill| {
+                                                    if animate {
+                                                        fill.with_animation(
+                                                            SharedString::from(format!(
+                                                                "download-shimmer-{id}"
+                                                            )),
+                                                            pulse(),
+                                                            move |fill, amount| {
+                                                                fill.bg(download_progress_gradient(
+                                                                    gradient_start,
+                                                                    gradient_end,
+                                                                    1. + 0.2 * amount,
+                                                                ))
+                                                            },
                                                         )
+                                                        .into_any_element()
                                                     } else {
-                                                        self.t("common.unitMinuteSecond")
-                                                            .replace(
-                                                                "{m}",
-                                                                &(s / 60.).floor().to_string(),
-                                                            )
-                                                            .replace(
-                                                                "{s}",
-                                                                &(s % 60.).round().to_string(),
-                                                            )
-                                                    };
-                                                    div()
-                                                        .text_color(color(
-                                                            mode,
-                                                            "--td-text-color-placeholder",
-                                                        ))
-                                                        .child(label)
+                                                        fill.into_any_element()
+                                                    }
                                                 }),
                                         ),
                                 )
-                            })
-                            .child(
-                                div()
-                                    .h(px(if narrow { 8. } else { 6. }))
-                                    .w_full()
-                                    .rounded_full()
-                                    .overflow_hidden()
-                                    .bg(primary_text.opacity(0.08))
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(relative(fraction))
-                                            .rounded_full()
-                                            .bg(download_progress_gradient(
-                                                gradient_start,
-                                                gradient_end,
-                                                1.,
-                                            ))
-                                            .map(|fill| {
-                                                if animate {
-                                                    fill.with_animation(
-                                                        SharedString::from(format!(
-                                                            "download-shimmer-{id}"
-                                                        )),
-                                                        pulse(),
-                                                        move |fill, amount| {
-                                                            fill.bg(download_progress_gradient(
-                                                                gradient_start,
-                                                                gradient_end,
-                                                                1. + 0.2 * amount,
-                                                            ))
-                                                        },
-                                                    )
-                                                    .into_any_element()
-                                                } else {
-                                                    fill.into_any_element()
-                                                }
-                                            }),
-                                    ),
-                            ),
+                            }),
                     )
-                    .when(!narrow || failed, |row| {
-                        row.child(
-                            div()
-                                .when(narrow, |status| status.w_full().line_height(px(16.8)))
-                                .when(!narrow, |status| status.max_w(px(260.)).truncate())
-                                .flex_shrink_0()
-                                .text_size(px(12.))
-                                .text_color(color(
-                                    mode,
-                                    if failed {
-                                        "--td-error-color"
-                                    } else {
-                                        "--td-text-color-secondary"
-                                    },
-                                ))
-                                .child(self.task_status_text(task)),
-                        )
-                    })
                     .child(actions),
             );
         }
@@ -1066,18 +1016,9 @@ impl Mio {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .px(px(if narrow {
-                (width * 0.04).clamp(16., 24.)
-            } else {
-                20.
-            }))
-            .pt(px(if narrow {
-                (width * 0.035).clamp(14., 22.)
-            } else {
-                20.
-            }))
-            .pb(px(if narrow { 0. } else { 20. }))
-            .bg(color(mode, "--td-bg-color-container"))
+            .px(px(20.))
+            .pt(px(20.))
+            .pb(px(20.))
             .child({
                 // `.toolbar-btn`: a pill with an optional glyph and a label.
                 let toolbar = |id: &'static str,
@@ -1085,34 +1026,18 @@ impl Mio {
                                label: Option<String>,
                                active: bool,
                                disabled: bool| {
-                    let tooltip = label
+                    let text = label
                         .clone()
                         .unwrap_or_else(|| self.t("common.titleBar.settings"));
-                    // Wide windows keep the toolbar to icons so the tabs fit beside it.
-                    let label = label.filter(|_| narrow);
-                    let has_label = label.is_some();
+                    // The label shows on the button; the gear borrows the title bar's word.
                     gpui_kit::base::Button::new(id)
-                        .accessibility_label(tooltip.clone())
-                        .tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone())
-                                .build(window, cx)
-                        })
+                        .accessibility_label(text.clone())
                         .cursor_pointer()
                         .flex()
                         .items_center()
-                        .gap(px(5.))
-                        // 12px in the stylesheet; the CJK labels come out about 2.4px wider here
-                        // than in the browser, split over the two sides.
-                        .px(px(if narrow {
-                            14.
-                        } else if has_label {
-                            10.4
-                        } else {
-                            12.
-                        }))
-                        .when(!has_label && !narrow, |button| button.h(px(29.)))
-                        .when(narrow, |button| button.min_h(px(44.)))
-                        .py(px(6.))
+                        .gap(px(6.))
+                        .px(px(14.))
+                        .h(px(32.))
                         .rounded(px(999.))
                         .border_1()
                         .text_size(px(13.))
@@ -1140,197 +1065,195 @@ impl Mio {
                                 .text_color(primary_text)
                         })
                         .children(glyph_name.map(|name| glyph(name).size(px(14.))))
-                        .children(label)
+                        .child(text)
                 };
+                let speed: f64 = tasks
+                    .iter()
+                    .filter(|t| t.status == Status::Downloading)
+                    .map(|t| t.speed)
+                    .sum();
+                let mut summary = if self.english {
+                    format!("{} tasks", tasks.len())
+                } else {
+                    format!("共 {} 个任务", tasks.len())
+                };
+                if speed > 0. {
+                    summary = format!("{summary} · {}", format_speed(speed));
+                }
+                let search = div()
+                    .id("dl-search")
+                    .test_support()
+                    .relative()
+                    .w(px(220.))
+                    .child(
+                        // `Input::h` is for multi-line inputs; the single-line
+                        // height is the style's.
+                        Styled::h(
+                            Input::new(&self.song_view.downloads.search)
+                                .aria_label(self.t("download.searchTask"))
+                                .appearance(false),
+                            px(34.),
+                        )
+                        .pl(px(34.))
+                        .pr(px(14.))
+                        .rounded(px(999.))
+                        .border_1()
+                        .border_color(primary_text.opacity(0.12))
+                        .bg(color(mode, "--td-bg-color-component").opacity(0.6))
+                        .text_size(px(13.)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(12.))
+                            .top(px(9.75))
+                            .text_color(color(mode, "--td-text-color-placeholder"))
+                            .child(icon("Search").size(px(14.))),
+                    );
+                let title = div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(24.))
+                            .line_height(relative(1.3))
+                            .font_weight(FontWeight::BOLD)
+                            .child(self.t("download.title")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(color(mode, "--td-text-color-placeholder"))
+                            .child(summary),
+                    );
+                let buttons = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .flex_shrink_0()
+                    .when(tab == 0, |bar| {
+                        bar.child(
+                            div().id("dl-start").test_support().child(
+                                toolbar(
+                                    "download-start-all",
+                                    Some("bofang"),
+                                    Some(self.t("download.startAll")),
+                                    false,
+                                    !tasks.iter().any(|t| t.status == Status::Paused),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        if let Some(manager) =
+                                            this.song_view.downloads.manager.clone()
+                                        {
+                                            manager.resume_all();
+                                            this.ensure_download_ticker(cx);
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                        )
+                        .child(
+                            div().id("dl-pause").test_support().child(
+                                toolbar(
+                                    "download-pause-all",
+                                    Some("zanting"),
+                                    Some(self.t("download.pauseAll")),
+                                    false,
+                                    !tasks.iter().any(|t| t.status.is_active()),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        if let Some(manager) = &this.song_view.downloads.manager {
+                                            manager.pause_all();
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                        )
+                    })
+                    .when(!visible_is_empty, |bar| {
+                        bar.child(
+                            toolbar(
+                                "download-clear-records",
+                                Some("shanchu"),
+                                Some(self.t(if tab == 0 {
+                                    "download.clearQueue"
+                                } else {
+                                    "download.clearRecords"
+                                })),
+                                false,
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if let Some(manager) = &this.song_view.downloads.manager {
+                                        manager.clear(match tab {
+                                            0 => ClearScope::Queue,
+                                            1 => ClearScope::Completed,
+                                            _ => ClearScope::Failed,
+                                        });
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    })
+                    .child(
+                        div().id("dl-gear").test_support().child(
+                            toolbar(
+                                "download-settings",
+                                Some("shezhi"),
+                                None,
+                                settings_open,
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.song_view.downloads.settings_open =
+                                    !this.song_view.downloads.settings_open;
+                                cx.notify();
+                            })),
+                        ),
+                    );
                 div()
                     .id("dl-header")
                     .test_support()
                     .flex()
-                    .items_center()
-                    .when(narrow, |header| header.flex_col().items_stretch())
-                    .justify_between()
-                    .gap(px(12.))
-                    .mb(px(if narrow { 12. } else { 16. }))
+                    .flex_col()
+                    .gap(px(14.))
+                    .mb(px(12.))
+                    .px(px(2.))
                     .flex_shrink_0()
-                    .child(match tabs.take() {
-                        // Wide windows trade the page title for the status tabs.
-                        Some(tabs) if !narrow => {
-                            div().flex_1().min_w_0().child(tabs).into_any_element()
-                        }
-                        other => {
-                            tabs = other;
-
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(12.))
-                                .child(
-                                    div()
-                                        .id("dl-indicator")
-                                        .test_support()
-                                        .size(px(10.))
-                                        .flex_shrink_0()
-                                        .rounded_full()
-                                        .bg(brand)
-                                        .shadow(vec![BoxShadow {
-                                            color: brand.opacity(0.4),
-                                            offset: point(px(0.), px(0.)),
-                                            blur_radius: px(8.),
-                                            spread_radius: px(0.),
-                                            inset: false,
-                                        }]),
-                                )
-                                .child(
-                                    div()
-                                        .id("dl-title")
-                                        .test_support()
-                                        .text_size(rems(if narrow { 1.5 } else { 1.75 }))
-                                        .font_weight(FontWeight::BOLD)
-                                        .line_height(relative(1.3))
-                                        .child(self.t("download.title")),
-                                )
-                                .into_any_element()
-                        }
-                    })
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .when(narrow, |bar| bar.w_full().flex_wrap())
-                            .gap(px(8.))
-                            .flex_shrink_0()
-                            .child(
-                                // The reference gives the search box its own full-width row on narrow windows.
-                                div()
-                                    .id("dl-search")
-                                    .test_support()
-                                    .relative()
-                                    .when(narrow, |search| search.w_full())
-                                    .when(!narrow, |search| search.w(px(180.)))
-                                    .child(
-                                        // `Input::h` is for multi-line inputs; the single-line
-                                        // height is the style's.
-                                        Styled::h(
-                                            Input::new(&self.song_view.downloads.search)
-                                                .aria_label(self.t("download.searchTask"))
-                                                .appearance(false),
-                                            px(if narrow { 44. } else { 34. }),
-                                        )
-                                        .pl(px(34.))
-                                        .pr(px(14.))
-                                        .rounded(px(999.))
-                                        .border_1()
-                                        .border_color(primary_text.opacity(0.12))
-                                        .bg(color(mode, "--td-bg-color-component").opacity(0.6))
-                                        .text_size(px(if narrow { 16. } else { 13. })),
-                                    )
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left(px(12.))
-                                            .top(px(if narrow { 15. } else { 9.75 }))
-                                            .text_color(color(mode, "--td-text-color-placeholder"))
-                                            .child(icon("Search").size(px(14.))),
-                                    ),
-                            )
-                            .when(tab == 0, |bar| {
-                                bar.child(
-                                    div().id("dl-start").test_support().child(
-                                        toolbar(
-                                            "download-start-all",
-                                            Some("bofang"),
-                                            Some(self.t("download.startAll")),
-                                            false,
-                                            !tasks.iter().any(|t| t.status == Status::Paused),
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                if let Some(manager) =
-                                                    this.song_view.downloads.manager.clone()
-                                                {
-                                                    manager.resume_all();
-                                                    this.ensure_download_ticker(cx);
-                                                }
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    ),
-                                )
-                                .child(
-                                    div().id("dl-pause").test_support().child(
-                                        toolbar(
-                                            "download-pause-all",
-                                            Some("zanting"),
-                                            Some(self.t("download.pauseAll")),
-                                            false,
-                                            !tasks.iter().any(|t| t.status.is_active()),
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                if let Some(manager) =
-                                                    &this.song_view.downloads.manager
-                                                {
-                                                    manager.pause_all();
-                                                }
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    ),
-                                )
-                            })
-                            .when(!visible_is_empty, |bar| {
-                                bar.child(
-                                    toolbar(
-                                        "download-clear-records",
-                                        Some("shanchu"),
-                                        Some(self.t(if tab == 0 {
-                                            "download.clearQueue"
-                                        } else {
-                                            "download.clearRecords"
-                                        })),
-                                        false,
-                                        false,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            if let Some(manager) = &this.song_view.downloads.manager
-                                            {
-                                                manager.clear(match tab {
-                                                    0 => ClearScope::Queue,
-                                                    1 => ClearScope::Completed,
-                                                    _ => ClearScope::Failed,
-                                                });
-                                            }
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                            })
-                            .child(
-                                div().id("dl-gear").test_support().child(
-                                    toolbar(
-                                        "download-settings",
-                                        Some("shezhi"),
-                                        None,
-                                        settings_open,
-                                        false,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.song_view.downloads.settings_open =
-                                                !this.song_view.downloads.settings_open;
-                                            cx.notify();
-                                        },
-                                    )),
-                                ),
-                            ),
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(title)
+                            .child(buttons),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .children(tabs.take())
+                            .child(search),
                     )
             })
             .when(settings_open, |page| {
                 let step = |id: &'static str, label: &'static str, delta: i32, enabled: bool| {
                     gpui_kit::base::Button::new(id)
                         .accessibility_label(label)
-                        .size(px(if narrow { 44. } else { 32. }))
+                        .size(px(32.))
                         .rounded(px(999.))
                         .flex()
                         .items_center()
@@ -1356,17 +1279,15 @@ impl Mio {
                     div()
                         .id("download-settings-popup")
                         .flex()
-                        .when(narrow, |popup| popup.flex_col().gap(px(10.)))
                         .items_center()
                         .justify_between()
                         .flex_shrink_0()
                         .px(px(16.))
                         .py(px(12.))
                         .mb(px(12.))
-                        .rounded(px(12.))
-                        .border_1()
-                        .border_color(color(mode, "--td-border-level-1-color"))
-                        .bg(color(mode, "--td-bg-color-component").opacity(0.7))
+                        .rounded(px(18.))
+                        .bg(crate::skin::glass::panel_fill(false))
+                        .shadow(crate::skin::glass::panel_shadow())
                         .child(
                             div()
                                 .text_size(px(13.))
@@ -1397,7 +1318,6 @@ impl Mio {
                         ),
                 )
             })
-            .children(tabs)
             .child(
                 div()
                     .flex_1()

@@ -6,7 +6,6 @@ impl Mio {
         title: String,
         width: f32,
         font_size: f32,
-        narrow: bool,
         _cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = (title.clone(), self.cover_layout, width.to_bits());
@@ -39,11 +38,7 @@ impl Mio {
                     .text_system()
                     .shape_line(text, px(font_size), &[run], None);
                 let stride = f32::from(line.width()) + 2. * f32::from(window.rem_size());
-                let overflow = (if narrow {
-                    f32::from(line.width())
-                } else {
-                    stride
-                }) > f32::from(bounds.size.width);
+                let overflow = (stride) > f32::from(bounds.size.width);
                 let offset = if overflow && !cx.reduce_motion() {
                     if window.is_window_active() {
                         window.request_animation_frame();
@@ -87,104 +82,6 @@ impl Mio {
         .w_full()
         .h(px(font_size * 1.2))
         .into_any_element()
-    }
-
-    fn compact_lyric_preview(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut center = 0;
-        let mut lines = vec![String::new(); 3];
-        if let Remote::Ready(tracks) = &self.lyrics
-            && let Some(lyrics) = tracks.first()
-        {
-            let active = lyrics.active_line(self.lyric_position()).unwrap_or(0);
-            let indices: Vec<_> = lyrics
-                .lines
-                .iter()
-                .enumerate()
-                .filter(|(_, line)| !line.background && !line.text.trim().is_empty())
-                .map(|(i, _)| i)
-                .collect();
-            center = indices.iter().rposition(|i| *i <= active).unwrap_or(0);
-            for (slot, text) in lines.iter_mut().enumerate() {
-                if let Some(index) = (center + slot).checked_sub(1).and_then(|i| indices.get(i)) {
-                    *text = lyrics.lines[*index].text.clone();
-                }
-            }
-        }
-        let message = match &self.lyrics {
-            Remote::Idle | Remote::Loading => {
-                if self.english {
-                    "Loading lyrics…"
-                } else {
-                    "歌词加载中…"
-                }
-            }
-            Remote::Failed(_) => {
-                if self.english {
-                    "Unable to load lyrics"
-                } else {
-                    "歌词加载失败"
-                }
-            }
-            _ => {
-                if self.english {
-                    "No lyrics"
-                } else {
-                    "暂无歌词"
-                }
-            }
-        };
-        if lines[1].is_empty() {
-            lines[1] = message.to_owned();
-        }
-        let motion = !cx.reduce_motion();
-        let content = div()
-            .w_full()
-            .h(px(100.))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .children(lines.into_iter().enumerate().map(|(i, text)| {
-                div()
-                    .w_full()
-                    .h(px(28.))
-                    .truncate()
-                    .text_center()
-                    .text_size(px(13.))
-                    .line_height(px(28.))
-                    .text_color(white().opacity(if i == 1 { 0.9 } else { 0.18 }))
-                    .child(text)
-            }));
-        let content = if motion {
-            content
-                .with_animation(
-                    SharedString::from(format!("compact-lyrics-{}-{center}", self.lyrics_revision)),
-                    Animation::new(Duration::from_millis(380)),
-                    |view, amount| {
-                        let eased = 1. - (1. - amount).powi(3);
-                        view.relative().top(px(12. * (1. - eased))).opacity(eased)
-                    },
-                )
-                .into_any_element()
-        } else {
-            content.into_any_element()
-        };
-        gpui_kit::base::Button::new("compact-lyric-preview")
-            .accessibility_label(if self.english {
-                "Expand lyrics"
-            } else {
-                "展开歌词"
-            })
-            .w_full()
-            .h(px(100.))
-            .px(px(16.))
-            .overflow_hidden()
-            .child(content)
-            .on_click(cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.mobile_lyrics = true;
-                cx.notify();
-            }))
-            .into_any_element()
     }
 
     pub(super) fn toggle_full_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -574,11 +471,7 @@ impl Mio {
                         .top(px(row_offset))
                         .w_full()
                         .py(px(size * 0.5))
-                        .px(px(if viewport_width <= 500. {
-                            20.
-                        } else {
-                            font_size
-                        }))
+                        .px(px(font_size))
                         .flex_col()
                         .gap(px(4.))
                         .items_start()
@@ -699,7 +592,7 @@ impl Mio {
             .items_center()
             .justify_center()
             .text_size(px(16.))
-            .text_color(white().opacity(0.4))
+            .text_color(white().opacity(0.55))
             .child(
                 div()
                     .flex()
@@ -743,53 +636,28 @@ impl Mio {
             .player
             .song()
             .and_then(|song| self.singer_of_song(song));
-        let narrow = width <= 768.;
-        let header_button = if narrow { 44. } else { 45. };
-        let header_radius = if narrow { 22. } else { 10. };
-        let header_idle = if narrow {
-            0.
-        } else {
-            self.player_motion.idle_visibility
-        };
+        let header_button = 34.;
+        let header_top = 42.;
+        let header_idle = self.player_motion.idle_visibility;
         let bottom = mio_tokens::player_height(height);
         let disc_size = (width * 0.3)
             .min(700.)
             .min(height - bottom - 250.)
             .max(200.);
         let cover_mode = self.cover_layout;
-        let short = narrow && height <= 700.;
-        let mobile_gutter = (width * 0.04).clamp(16., 24.);
-        let mobile_top = (width * 0.035).clamp(14., 22.);
-        let compact_height = height - bottom - mobile_top - 56. - 18.;
-        let compact_art = (width * 0.68)
-            .min(if cover_mode { 300. } else { 280. })
-            .min(((compact_height - 200.) / if cover_mode { 1. } else { 1.24 }).max(96.));
-        let disc_size = if narrow { compact_art } else { disc_size };
-        let padding = if narrow {
-            mobile_gutter
-        } else if cover_mode && self.show_left_panel {
+        let padding = if cover_mode && self.show_left_panel {
             (width * 0.045).min(100.)
         } else {
             width * 0.1
         };
-        let left_width = if narrow {
-            width - 2. * mobile_gutter
-        } else {
-            (width - padding * 2.) * if cover_mode { 0.35 } else { 0.4 }
-        };
-        let title_width = if narrow {
-            left_width
-        } else if cover_mode {
+        let left_width = (width - padding * 2.) * if cover_mode { 0.35 } else { 0.4 };
+        let title_width = if cover_mode {
             left_width - width * 0.06
         } else {
             left_width.min(520.)
         };
-        let title_font = if narrow {
-            (width * 0.066).clamp(23.2, 30.)
-        } else {
-            (width * 0.03).min(42.)
-        };
-        let title_view = self.full_player_title(title, title_width, title_font, narrow, cx);
+        let title_font = (width * 0.03).min(42.);
+        let title_view = self.full_player_title(title, title_width, title_font, cx);
         let texture_time = self.player_motion.texture_time;
         let smooth = |period: f32| {
             let phase = texture_time % period / period;
@@ -819,9 +687,6 @@ impl Mio {
                     .size(px(36.))
                     .icon(match name {
                         "Settings" => glyph("shezhi").size(px(18.)),
-                        "WindowMinimize" => glyph("zuixiaohua").size(px(18.)),
-                        "WindowMaximize" => glyph("a-tingzhiwukuang").size(px(18.)),
-                        "WindowClose" => glyph("a-quxiaoguanbi").size(px(18.)),
                         _ => icon(name),
                     })
                     .custom(
@@ -845,14 +710,9 @@ impl Mio {
         let ease = player_motion::easing(local, [0.42, 0., 0.58, 1.]);
         let label_shine =
             label_points[segment] + (label_points[segment + 1] - label_points[segment]) * ease;
-        self.lyric_motion.visible = !narrow || self.mobile_lyrics;
+        self.lyric_motion.visible = true;
         let lyrics = self.lyric_view(
-            if narrow {
-                (width * 0.07).clamp(24., 34.)
-            } else {
-                (width * 0.025).clamp(30., 50.).min(height * 0.05)
-                    * self.app_settings.lyric_font_rate
-            },
+            (width * 0.025).clamp(30., 50.).min(height * 0.05) * self.app_settings.lyric_font_rate,
             width,
             cx,
         );
@@ -883,14 +743,10 @@ impl Mio {
                 .w(relative(0.3))
                 .into_any_element()
         };
-        let cover_size = if narrow {
-            compact_art
-        } else {
-            (left_width - width * 0.06)
-                .min(480.)
-                .min(height * 0.45)
-                .max(120.)
-        };
+        let cover_size = (left_width - width * 0.06)
+            .min(480.)
+            .min(height * 0.45)
+            .max(120.);
         // Only macOS paints its own background surface over this one.
         #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut background_view = self
@@ -921,9 +777,10 @@ impl Mio {
         let disc = div()
             .relative()
             .size(px(disc_size))
-            .when(narrow, |disc| disc.mt(px(disc_size * 0.24)))
+            .rounded_full()
             .shadow_lg()
-            .child(img(vinyl_image()).size_full())
+            // Rounded so the texture atlas cannot bleed a line along the square's edge.
+            .child(img(vinyl_image()).size_full().rounded_full())
             .children(self.vinyl_grooves.as_ref().map(|image| {
                 let image = image.clone();
                 canvas(
@@ -1023,35 +880,31 @@ impl Mio {
         div()
             .id("full-player")
             .size_full()
-            .when(narrow, |view| view.h(px(height)))
             .min_h_0()
             .relative()
             .font_family(".SystemUIFont")
             .overflow_hidden()
-            .bg(rgb(0x19232b))
+            // The slate-blue glass of the immersive player, under any cover background.
+            .bg(linear_gradient(
+                160.,
+                linear_color_stop(rgb(0x2b3b4e), 0.),
+                linear_color_stop(rgb(0x1a2532), 1.),
+            ))
             .children(background_view)
             .child(div().absolute().size_full().bg(black().opacity(0.256)))
             .child(
                 div()
                     .id("full-player-main")
                     .relative()
-                    .size_full()
+                    .w_full()
+                    // The content keeps clear of the bar; the background runs under it.
+                    .h(px(if self.player_idle.hidden {
+                        height
+                    } else {
+                        height - bottom
+                    }))
                     .flex()
                     .px(px(padding))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if narrow && this.mobile_lyrics {
-                            this.mobile_lyrics = false;
-                            cx.notify();
-                        }
-                    }))
-                    .when(narrow, |main| {
-                        main.flex_col()
-                            .items_center()
-                            .justify_center()
-                            .overflow_y_scroll()
-                            .pt(px(mobile_top + 44. + if short { 8. } else { 12. }))
-                            .pb(px(bottom + 18.))
-                    })
                     .child(
                         div()
                             .w(px(left_width))
@@ -1061,20 +914,12 @@ impl Mio {
                             .flex_col()
                             .items_center()
                             .justify_center()
-                            .gap(px(if narrow {
-                                16.
-                            } else if cover_mode {
-                                40.
-                            } else if short {
-                                10.4
-                            } else {
-                                36.
-                            }))
-                            .when(narrow, |left| left.min_h_0().mt(px(8.)))
-                            .when(cover_mode && !narrow, |left| left.px(px(width * 0.03)))
+                            // Room for the header buttons above the record or cover.
+                            .pt(px(40.))
+                            .gap(px(if cover_mode { 36. } else { 32. }))
+                            .when(cover_mode, |left| left.px(px(width * 0.03)))
                             .child(if cover_mode {
                                 div()
-                                    .mt(px(if narrow { 0. } else { bottom * 0.5 }))
                                     .size(px(cover_size))
                                     .flex()
                                     .items_center()
@@ -1084,6 +929,15 @@ impl Mio {
                                             .size(px(cover_size * self.player_motion.cover_scale))
                                             .flex_shrink_0()
                                             .rounded(px(24.))
+                                            .shadow(vec![
+                                                BoxShadow::new(
+                                                    px(0.),
+                                                    px(24.),
+                                                    black().opacity(0.35),
+                                                )
+                                                .blur_radius(px(48.))
+                                                .spread_radius(px(-8.)),
+                                            ])
                                             .object_fit(ObjectFit::Cover),
                                     )
                                     .into_any_element()
@@ -1097,44 +951,27 @@ impl Mio {
                                     .flex()
                                     .flex_col()
                                     .items_center()
-                                    .gap(px(if narrow { 8. } else { 12. }))
+                                    .gap(px(10.))
                                     .child(title_view)
                                     .child(
                                         div()
                                             .w_full()
                                             .flex()
-                                            .when(!narrow, |meta| meta.flex_wrap())
+                                            .flex_wrap()
                                             .items_center()
                                             .justify_center()
                                             .gap(px(8.))
-                                            .text_size(px(if narrow {
-                                                13.
-                                            } else {
-                                                (width * 0.015).min(20.)
-                                            }))
-                                            .when(narrow, |meta| meta.line_height(relative(1.35)))
-                                            .font_weight(if narrow {
-                                                FontWeight::NORMAL
-                                            } else {
-                                                FontWeight::SEMIBOLD
-                                            })
-                                            .text_color(white().opacity(0.33))
+                                            .text_size(px((width * 0.015).min(20.)))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(white().opacity(0.55))
                                             .child(
                                                 div()
                                                     .id("full-player-artist")
                                                     .max_w_full()
-                                                    .when(narrow, |artist| artist.py(px(10.)))
-                                                    .when(narrow, |artist| {
-                                                        artist
-                                                            .max_w(relative(0.46))
-                                                            .min_w_0()
-                                                            .truncate()
-                                                            .text_right()
-                                                    })
                                                     .text_color(
                                                         self.theme_palette()
                                                             .map(|palette| palette.artist)
-                                                            .unwrap_or(white().opacity(0.495)),
+                                                            .unwrap_or(white().opacity(0.72)),
                                                     )
                                                     // `.artist.singer-link`: brighter on hover.
                                                     .when_some(artist_singer, |el, singer| {
@@ -1153,52 +990,32 @@ impl Mio {
                                                     })
                                                     .child(artist.clone()),
                                             )
-                                            .when(
-                                                narrow || (!artist.is_empty() && !album.is_empty()),
-                                                |meta| {
-                                                    meta.child(
-                                                        div()
-                                                            .text_color(white().opacity(0.132))
-                                                            .child("/"),
-                                                    )
-                                                },
-                                            )
-                                            .child(
-                                                div()
-                                                    .max_w_full()
-                                                    .when(narrow, |album| {
-                                                        album
-                                                            .max_w(relative(0.46))
-                                                            .min_w_0()
-                                                            .truncate()
-                                                    })
-                                                    .child(album),
-                                            ),
+                                            .when(!artist.is_empty() && !album.is_empty(), |meta| {
+                                                meta.child(
+                                                    div()
+                                                        .text_color(white().opacity(0.25))
+                                                        .child("/"),
+                                                )
+                                            })
+                                            .child(div().max_w_full().child(album)),
                                     ),
                             )
-                            .when(narrow, |left| left.child(self.compact_lyric_preview(cx)))
-                            .when(
-                                (!narrow && !self.show_left_panel)
-                                    || (narrow && self.mobile_lyrics),
-                                |left| left.hidden(),
-                            ),
+                            .when(!self.show_left_panel, |left| left.hidden()),
                     )
-                    .when(!narrow || self.mobile_lyrics, |main| {
-                        main.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .h(px(height - bottom))
-                                .px(px(20.))
-                                .when(narrow, |right| {
-                                    right.w_full().h(px(height - bottom - mobile_top - 62.))
-                                })
-                                .when(cover_mode, |right| right.pl(px(width * 0.03)))
-                                .when(!self.show_left_panel, |right| right.px(px(width * 0.1)))
-                                .child(lyrics),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .h(px(height - bottom))
+                            // Lyrics start below the header and stop short of the bar.
+                            .pt(px(72.))
+                            .pb(px(20.))
+                            .px(px(20.))
+                            .when(cover_mode, |right| right.pl(px(width * 0.03)))
+                            .when(!self.show_left_panel, |right| right.px(px(width * 0.1)))
+                            .child(lyrics),
+                    ),
             )
             .child(
                 div()
@@ -1215,53 +1032,11 @@ impl Mio {
                     }),
             )
             .child(
-                div()
-                    .absolute()
-                    .top(px(if narrow {
-                        (width * 0.035).clamp(14., 22.)
-                    } else {
-                        25.
-                    } - 45. * header_idle))
+                glass_pill(use_black_text, header_button)
+                    .top(px(header_top - 60. * header_idle))
                     .opacity((1. - header_idle).clamp(0., 1.))
                     .when(header_idle >= 1., |header| header.invisible())
-                    .left(px(if narrow {
-                        (width * 0.04).clamp(16., 24.)
-                    } else {
-                        30.
-                    }))
-                    .flex()
-                    .gap(px(15.))
-                    .when(cfg!(target_os = "macos"), |header| {
-                        #[cfg(target_os = "macos")]
-                        {
-                            // Siblings precede the button fills and icons.
-                            header.children(
-                                (if narrow { vec![0.] } else { vec![0., 60.] })
-                                    .into_iter()
-                                    .map(|left| {
-                                        canvas(
-                                            |_, _, _| (),
-                                            move |bounds, _, window, _| {
-                                                window.paint_backdrop(
-                                                    bounds,
-                                                    Corners::all(px(header_radius)),
-                                                    if narrow { 12. } else { 6. },
-                                                    if narrow { 1.8 } else { 1. },
-                                                );
-                                            },
-                                        )
-                                        .absolute()
-                                        .left(px(left))
-                                        .top_0()
-                                        .size(px(header_button))
-                                    }),
-                            )
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        {
-                            header
-                        }
-                    })
+                    .left(px(20.))
                     .child(
                         control(
                             "full-player-fullscreen",
@@ -1283,23 +1058,17 @@ impl Mio {
                             Mode::Dark,
                             cx,
                         )
-                        .size(px(45.))
+                        .size(px(header_button))
                         .icon(
                             icon(if fullscreen {
                                 "TD-FullscreenExit"
                             } else {
                                 "TD-Fullscreen"
                             })
-                            .size(px(25.)),
+                            .size(px(18.)),
                         )
-                        .disabled(!narrow && self.player_idle.hidden)
-                        .rounded(px(10.))
-                        .bg(if use_black_text {
-                            black().opacity(0.1)
-                        } else {
-                            white().opacity(0.1)
-                        })
-                        .when(narrow, |button| button.hidden())
+                        .disabled(self.player_idle.hidden)
+                        .rounded(px(header_button * 0.5))
                         .on_click(|_, window, _| window.toggle_fullscreen()),
                     )
                     .child(
@@ -1315,33 +1084,9 @@ impl Mio {
                             cx,
                         )
                         .size(px(header_button))
-                        .icon(icon("TD-Down").size(px(if narrow { 22. } else { 25. })))
-                        .disabled(!narrow && self.player_idle.hidden)
-                        .rounded(px(header_radius))
-                        .bg(if narrow {
-                            black().opacity(0.2)
-                        } else if use_black_text {
-                            black().opacity(0.1)
-                        } else {
-                            white().opacity(0.1)
-                        })
-                        .when(narrow, |button| {
-                            button
-                                .border_t(px(0.5))
-                                .border_b(px(0.5))
-                                .border_l(px(0.5))
-                                .border_r(px(0.5))
-                                .border_color(white().opacity(0.2))
-                                .shadow(vec![
-                                    BoxShadow::new(px(0.), px(10.), black().opacity(0.18))
-                                        .blur_radius(px(26.)),
-                                ])
-                                .custom(
-                                    gpui_kit::component::button::ButtonCustomVariant::new(cx)
-                                        .foreground(white().opacity(0.9))
-                                        .hover(black().opacity(0.2)),
-                                )
-                        })
+                        .icon(icon("TD-Down").size(px(20.)))
+                        .disabled(self.player_idle.hidden)
+                        .rounded(px(header_button * 0.5))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.full_player_open = false;
                             this.player_settings_open = false;
@@ -1350,77 +1095,28 @@ impl Mio {
                     ),
             )
             .child(
-                div()
-                    .absolute()
-                    .top(px(30. - 70. * self.player_motion.idle_visibility))
-                    .opacity((1. - self.player_motion.idle_visibility).clamp(0., 1.))
-                    .when(self.player_motion.idle_visibility >= 1., |header| {
-                        header.invisible()
-                    })
-                    .right(px(30.))
-                    .flex()
-                    .when(narrow, |header| header.hidden())
-                    .gap(px(2.))
+                glass_pill(use_black_text, header_button)
+                    .top(px(header_top - 70. * header_idle))
+                    .opacity((1. - header_idle).clamp(0., 1.))
+                    .when(header_idle >= 1., |header| header.invisible())
+                    .right(px(20.))
                     .child(
                         control(
                             "full-player-settings",
                             "Settings",
-                            self.t("common.titleBar.settings"),
+                            self.t("play.playerTheme"),
                             Mode::Dark,
                             cx,
                         )
+                        .size(px(header_button))
+                        .rounded(px(header_button * 0.5))
                         .disabled(self.player_idle.hidden)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.full_player_open = false;
-                            this.player_settings_open = false;
-                            this.go(Page::Appearance, cx);
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.set_player_settings_open(!this.player_settings_open, window, cx);
                         })),
-                    )
-                    .child(
-                        div()
-                            .w(px(1.))
-                            .h(px(16.))
-                            .my_auto()
-                            .mx(px(3.))
-                            .bg(if use_black_text { black() } else { white() }),
-                    )
-                    .child(
-                        control(
-                            "full-player-minimize",
-                            "WindowMinimize",
-                            self.t("common.titleBar.minimize"),
-                            Mode::Dark,
-                            cx,
-                        )
-                        .disabled(self.player_idle.hidden)
-                        .on_click(|_, window, _| window.minimize_window()),
-                    )
-                    .child(
-                        control(
-                            "full-player-maximize",
-                            "WindowMaximize",
-                            self.t("common.titleBar.maximize"),
-                            Mode::Dark,
-                            cx,
-                        )
-                        .disabled(self.player_idle.hidden)
-                        .on_click(|_, window, _| window.zoom_window()),
-                    )
-                    .child(
-                        control(
-                            "full-player-close",
-                            "WindowClose",
-                            self.t("common.close"),
-                            Mode::Dark,
-                            cx,
-                        )
-                        .disabled(self.player_idle.hidden)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.request_close(window, cx)),
-                        ),
                     ),
             )
-            .child(self.player_spectrum(width, height))
+            .child(self.player_spectrum(height))
             .child(self.player_settings(width, height, cx))
             .when(
                 self.background_warning
@@ -1458,6 +1154,43 @@ impl Mio {
                 },
             )
     }
+}
+
+/// A capsule of glass holding header buttons of `size`.
+fn glass_pill(use_black_text: bool, size: f32) -> Div {
+    let tint = |alpha: f32| {
+        if use_black_text {
+            black().opacity(alpha)
+        } else {
+            white().opacity(alpha)
+        }
+    };
+    let pill = div()
+        .absolute()
+        .flex()
+        .gap(px(2.))
+        .p(px(3.))
+        .rounded_full()
+        .border_1()
+        .border_color(tint(0.16))
+        .bg(tint(0.09));
+    // The blur precedes the button fills and icons.
+    #[cfg(target_os = "macos")]
+    let pill = pill.child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                window.paint_backdrop(bounds, Corners::all(px(size * 0.5 + 4.)), 12., 1.);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let _ = size;
+    pill
 }
 
 fn vinyl_image() -> Arc<Image> {

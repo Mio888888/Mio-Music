@@ -1,10 +1,13 @@
 //! What each category of the settings page holds (`views/settings/sections/*.vue`). Groups of
 //! features the app does not have yet are drawn with their original title and a note instead of
 //! controls that would do nothing.
-use super::settings_page::Category;
 use super::*;
 use gpui_kit::base::{ElementExt as _, StyledExt as _};
 use gpui_kit::component::switch::Switch;
+
+/// The two sponsor codes About shows.
+pub(super) const CURRENT_AUTHOR_QR: &str = "images/current-author-sponsor-qr.jpg";
+pub(super) const ORIGINAL_AUTHOR_QR: &str = "https://oss.shiqianjiang.cn/storage/default/20250907/image-2025082711173bb1bba3608ef15d0e1fb485f80f29c728186.png";
 
 /// The settings preview of `formatMusicInfo`: source `navidrome`, quality `master` and a fixed
 /// date stand in for the fields a song would have.
@@ -21,45 +24,11 @@ pub(super) fn format_music_info(template: &str, title: &str, artist: &str, album
 }
 
 impl Mio {
-    pub(super) fn settings_category(
-        &mut self,
-        category: Category,
-        narrow: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if category != Category::Playlist {
-            // The devices are listed again the next time the playback category opens.
-            self.audio_output.dirty = true;
-        }
-        if category != Category::Storage {
-            // The folders are measured again the next time the storage category opens.
-            self.storage_info.dirty = true;
-        }
-        let groups: Vec<AnyElement> = match category {
-            Category::Appearance => self.appearance_groups(narrow, cx),
-            Category::Playlist => self.playback_groups(narrow, window, cx),
-            Category::Effects => self.effects_groups(narrow, window, cx),
-            Category::Hotkeys => self.hotkey_groups(narrow, cx),
-            Category::Plugins => self.plugin_groups(narrow, cx),
-            Category::Music => self.music_groups(narrow, window, cx),
-            Category::Storage => self.storage_groups(narrow, window, cx),
-            Category::About => self.about_groups(narrow, cx),
-        };
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .children(groups)
-            .into_any_element()
-    }
-
     /// A circular "-" / "+" stepper with the current value between them.
     fn stepper(
         &self,
         id: &'static str,
         value: String,
-        narrow: bool,
         can_decrease: bool,
         can_increase: bool,
         on_change: impl Fn(&mut Mio, i32, &mut Context<Mio>) + 'static,
@@ -72,11 +41,11 @@ impl Mio {
             gpui_kit::base::Button::new(SharedString::from(format!("{id}-{label}")))
                 .accessibility_label(label)
                 .w(px(32.))
-                .h(px(if narrow { 44. } else { 32. }))
+                .h(px(32.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(999.))
                 .border_1()
                 .border_color(color(mode, "--td-border-level-2-color"))
                 .bg(color(mode, "--td-bg-color-specialcomponent"))
@@ -94,18 +63,16 @@ impl Mio {
         div()
             .flex()
             .items_center()
-            .gap(px(if narrow { 0. } else { 8. }))
-            .when(narrow, |stepper| stepper.w_full())
+            .gap(px(8.))
             .child(button("-", -1, can_decrease, cx))
             .child(
                 div()
                     .min_w(px(48.))
-                    .h(px(if narrow { 44. } else { 32. }))
-                    .when(narrow, |value| value.flex_1())
+                    .h(px(32.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(6.))
+                    .rounded(px(999.))
                     .border_1()
                     .border_color(color(mode, "--td-border-level-2-color"))
                     .bg(color(mode, "--td-bg-color-specialcomponent"))
@@ -126,68 +93,40 @@ impl Mio {
         description: Option<String>,
         control: AnyElement,
         wide: bool,
-        narrow: bool,
     ) -> Stateful<Div> {
         let mode = self.ui_colors();
         div()
             .id(id)
             .w_full()
-            .mt(px(if narrow && id.starts_with("lyric-font-") {
-                10.
-            } else {
-                12.
-            }))
             .flex()
-            .when(narrow, |item| item.flex_col().items_start().gap(px(8.)))
-            .when(!narrow, |item| item.items_center().justify_between())
-            .px(if narrow {
-                AbsoluteLength::from(px(12.))
-            } else {
-                rems(1.).into()
-            })
-            // Layout snaps the 14.7px padding to half pixels (14.5), a row 0.4px short of the
-            // browser's; the bottom side takes the next half pixel to land on its 79.6 / 53.4.
-            .pt(if narrow { px(10.) } else { px(14.5) })
-            .pb(if narrow { px(10.) } else { px(15.) })
-            .rounded(if narrow {
-                AbsoluteLength::from(px(16.))
-            } else {
-                rems(0.5).into()
-            })
-            .border_1()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .py(px(9.))
+            .border_t_1()
             .border_color(color(mode, "--td-border-level-1-color"))
-            .bg(color(mode, "--td-bg-color-page"))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(rems(0.25))
+                    .gap(px(1.))
                     .min_w_0()
                     // The original multi-select leaves this label column before
                     // filling the rest of the desktop row with its popup anchor.
-                    .when(wide && !narrow, |info| info.min_w(px(129.5)))
-                    .when(narrow, |info| info.w_full())
+                    .when(wide, |info| info.min_w(px(220.)))
                     .child(
                         div()
-                            .text_size(if narrow {
-                                AbsoluteLength::from(px(14.))
-                            } else {
-                                rems(0.95).into()
-                            })
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .line_height(px(if narrow { 18. } else { 22. }))
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .line_height(px(20.))
                             .text_color(color(mode, "--td-text-color-primary"))
                             .child(title),
                     )
                     .when_some(description, |info, description| {
                         info.child(
                             div()
-                                .text_size(if narrow {
-                                    AbsoluteLength::from(px(12.))
-                                } else {
-                                    rems(0.8).into()
-                                })
-                                .line_height(px(if narrow { 17. } else { 22. }))
+                                .text_size(px(11.5))
+                                .line_height(px(18.))
                                 .text_color(color(mode, "--td-text-color-secondary"))
                                 .child(description),
                         )
@@ -195,96 +134,13 @@ impl Mio {
             )
             .child(
                 div()
-                    .when(narrow || wide, |slot| slot.w_full().min_w_0())
-                    .when(!wide || narrow, |slot| slot.flex_shrink_0())
+                    .when(wide, |slot| slot.w_full().min_w_0())
+                    .when(!wide, |slot| slot.flex_shrink_0())
                     .child(control),
             )
     }
 
-    fn divider(&self) -> Div {
-        div()
-            .w_full()
-            .h(px(1.))
-            .my(px(24.))
-            .bg(color(self.ui_colors(), "--td-border-level-1-color"))
-    }
-
-    /// `.mock-titlebar` with a `TitleBarControls`: the title wraps in a 6.08rem column next to the
-    /// controls, which are 2.25rem buttons (settings, a separator, then the window buttons).
-    fn mock_title_bar(&self, traffic_light: bool, title: String) -> Div {
-        let mode = self.ui_colors();
-        let secondary = color(mode, "--td-text-color-secondary");
-        let button = |child: AnyElement| {
-            div()
-                .size(rems(2.25))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(child)
-        };
-        let glyph_button = |name: &'static str, size: f32| {
-            button(
-                glyph(name)
-                    .size(rems(size))
-                    .text_color(secondary)
-                    .into_any_element(),
-            )
-        };
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px(rems(1.))
-            .py(rems(0.75))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(color(mode, "--td-border-level-1-color"))
-            .bg(color(mode, "--td-bg-color-container"))
-            .child(
-                div()
-                    .w(rems(6.083))
-                    .flex_shrink_0()
-                    .text_size(rems(0.884))
-                    .line_height(px(22.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(color(mode, "--td-text-color-primary"))
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(rems(0.125))
-                    .child(glyph_button("shezhi", 1.125))
-                    .child(
-                        div()
-                            .w(px(1.))
-                            .h(rems(1.))
-                            .mx(px(3.))
-                            .rounded(px(2.))
-                            .bg(color(mode, "--td-border-level-1-color")),
-                    )
-                    .when(!traffic_light, |bar| {
-                        bar.child(glyph_button("zuixiaohua", 1.125))
-                            .child(glyph_button("a-tingzhiwukuang", 1.125))
-                            .child(glyph_button("a-quxiaoguanbi", 1.125))
-                    })
-                    .when(traffic_light, |bar| {
-                        bar.children([0xffbd2e_u32, 0x28ca42, 0xff5f57].map(|c| {
-                            button(
-                                div()
-                                    .size(rems(1.))
-                                    .rounded(px(999.))
-                                    .bg(rgb(c))
-                                    .into_any_element(),
-                            )
-                        }))
-                    }),
-            )
-    }
-
-    fn lyric_font_selector(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn lyric_font_selector(&self, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.ui_colors();
         let owner = cx.entity().downgrade();
         let english = self.english;
@@ -341,9 +197,7 @@ impl Mio {
                             }),
                     );
                 // TDesign keeps tags at the first 24px row even in a 44px touch target.
-                div()
-                    .h(px(if narrow { 36. } else { 24. }))
-                    .child(tag.flex_shrink_0())
+                div().h(px(24.)).child(tag.flex_shrink_0())
             })
             .suffix(
                 gpui_kit::base::Button::new("open-font-options")
@@ -375,10 +229,9 @@ impl Mio {
                     ])
             })
             .text_size(px(14.))
-            .line_height(px(if narrow { 36. } else { 24. }))
+            .line_height(px(24.))
             .id("lyric-font-family-input")
-            .h(px(if narrow { 44. } else { 32. }))
-            .when(narrow, |input| input.min_h(px(44.)))
+            .h(px(32.))
             .rounded(px(3.))
             .aria_label(self.t("settings.lyricFont.lyricFont"));
         let bounds = self.settings_ui.font_menu_bounds.clone();
@@ -644,178 +497,144 @@ impl Mio {
         cx.notify();
     }
 
-    fn appearance_groups(&mut self, narrow: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn appearance_groups(
+        &mut self,
+        columns: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mode = self.ui_colors();
-        let traffic_light = self.app_settings.traffic_light;
-        let style_button =
-            |id: &'static str, key: &str, selected: bool, light: bool, cx: &mut Context<Self>| {
-                let button = Button::new(id)
-                    .h(px(32.))
-                    .px(px(16.))
-                    .accessibility_label(self.t(key))
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .line_height(px(22.))
-                            .font_weight(FontWeight::NORMAL)
-                            .child(self.t(key)),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.app_settings.traffic_light = light;
-                        this.save_preferences();
-                        cx.notify();
-                    }));
-                if selected {
-                    button.primary()
-                } else {
-                    button
-                        .custom(
-                            gpui_kit::component::button::ButtonCustomVariant::new(cx)
-                                .color(color(mode, "--td-bg-color-component"))
-                                .foreground(color(mode, "--td-text-color-primary")),
-                        )
-                        .bg(color(mode, "--td-bg-color-component"))
-                }
-            };
-        let basic = self
-            .setting_card("appearance-card", self.t("settings.appearance.title"), narrow)
-            .test_support()
+        let language = div()
+            .w(px(200.))
             .child(
+                self.settings_select(&self.settings_ui.language)
+                    .h(px(32.))
+                    .accessibility_label(self.t("settings.language"))
+                    .menu_width(px(200.))
+                    .w_full(),
+            )
+            .into_any_element();
+        let cover_theme = Switch::new("cover-dynamic-theme")
+            .color(crate::skin::glass::switch_on())
+            .accessibility_label(self.t("settings.appearance.coverDynamicTheme"))
+            .checked(self.app_settings.cover_dynamic_theme)
+            .on_click(cx.listener(|this, enabled: &bool, _, cx| {
+                this.app_settings.cover_dynamic_theme = *enabled;
+                this.apply_theme(cx);
+                this.save_preferences();
+                cx.notify();
+            }))
+            .into_any_element();
+        let close_behavior = self.close_behavior_control(cx);
+        let basic = self.setting_card("appearance-card", self.t("settings.appearance.title"));
+        let basic = if columns {
+            // On a wide window the three settings stand side by side, each with its control
+            // under the text, so the card is a single band and the cards below pair up.
+            let cell = |id: &'static str,
+                        title: String,
+                        description: String,
+                        control: AnyElement,
+                        first: bool,
+                        last: bool| {
                 div()
-                    .px(px(if narrow { 14. } else { 24. }))
-                    .pb(px(if narrow { 14. } else { 16. }))
-                    // `.t-card__body` starts 16px below the title row on desktop.
-                    .pt(px(if narrow { 8. } else { 16. }))
+                    .id(id)
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .py(px(9.))
+                    .when(!first, |cell| {
+                        cell.pl(px(18.))
+                            .border_l_1()
+                            .border_color(color(mode, "--td-border-level-1-color"))
+                    })
+                    .when(!last, |cell| cell.pr(px(18.)))
                     .child(
                         div()
-                            .id("appearance-language")
-                            .test_support()
-                            .when(narrow, |group| group.mb(px(16.)))
-                            .child(self.setting_label(
-                                self.t("settings.language"),
-                                self.t("settings.languageDesc"),
-                                narrow,
-                            ))
-                            .child(
-                                div().max_w(px(260.)).child(
-                                    self.settings_select(&self.settings_ui.language)
-                                        .h(px(if narrow { 44. } else { 32. }))
-                                        .accessibility_label(self.t("settings.language"))
-                                        .menu_width(px(260.))
-                                        .w_full(),
-                                ),
-                            ),
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .line_height(px(20.))
+                            .text_color(color(mode, "--td-text-color-primary"))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .line_height(px(18.))
+                            .text_color(color(mode, "--td-text-color-secondary"))
+                            .child(description),
+                    )
+                    .child(div().mt(px(10.)).child(control))
+                    .into_any_element()
+            };
+            basic.child(
+                div()
+                    .px(px(18.))
+                    .pb(px(6.))
+                    .pt(px(0.))
+                    .flex()
+                    .border_t_1()
+                    .border_color(color(mode, "--td-border-level-1-color"))
+                    .child(cell(
+                        "appearance-language",
+                        self.t("settings.language"),
+                        self.t("settings.languageDesc"),
+                        language,
+                        true,
+                        false,
+                    ))
+                    .child(cell(
+                        "appearance-cover-theme",
+                        self.t("settings.appearance.coverDynamicTheme"),
+                        self.t("settings.appearance.coverDynamicThemeDesc"),
+                        cover_theme,
+                        false,
+                        false,
+                    ))
+                    .child(cell(
+                        "appearance-close-behavior",
+                        self.t("settings.appearance.closeBehavior"),
+                        self.t("settings.appearance.closeBehaviorDesc"),
+                        close_behavior,
+                        false,
+                        true,
+                    )),
+            )
+        } else {
+            basic.child(
+                div()
+                    .px(px(18.))
+                    .pb(px(4.))
+                    .pt(px(0.))
+                    .child(
+                        self.lyric_font_item(
+                            "appearance-language",
+                            self.t("settings.language"),
+                            Some(self.t("settings.languageDesc")),
+                            language,
+                            false,
+                        )
+                        .test_support(),
                     )
                     .child(self.lyric_font_item(
                         "appearance-cover-theme",
                         self.t("settings.appearance.coverDynamicTheme"),
                         Some(self.t("settings.appearance.coverDynamicThemeDesc")),
-                        Switch::new("cover-dynamic-theme")
-                            .accessibility_label(self.t("settings.appearance.coverDynamicTheme"))
-                            .checked(self.app_settings.cover_dynamic_theme)
-                            .on_click(cx.listener(|this, enabled: &bool, _, cx| {
-                                this.app_settings.cover_dynamic_theme = *enabled;
-                                this.apply_theme(cx);
-                                this.save_preferences();
-                                cx.notify();
-                            }))
-                            .into_any_element(),
+                        cover_theme,
                         false,
-                        narrow,
                     ))
-                    .when(narrow, |body| {
-                        body.child(self.divider().mt(px(0.)).mb(px(12.)))
-                    })
-                    .when(!narrow, |body| {
-                        body.child(self.divider())
-                            .child(
-                                div()
-                                    .id("appearance-titlebar")
-                                    .test_support()
-                                    .child(self.setting_label(
-                                        self.t("settings.appearance.titleBarStyle"),
-                                        self.t("settings.appearance.titleBarStyleDesc"),
-                                narrow,
-                                    ))
-                                    .child(
-                                        div()
-                                            .id("appearance-buttons")
-                                            .test_support()
-                                            .flex()
-                                            .gap(rems(0.75))
-                                            .mb(rems(1.5))
-                                            .child(style_button(
-                                                "titlebar-windows",
-                                                "settings.appearance.windowsStyle",
-                                                !traffic_light,
-                                                false,
-                                                cx,
-                                            ))
-                                            .child(style_button(
-                                                "titlebar-traffic-light",
-                                                "settings.appearance.trafficLightStyle",
-                                                traffic_light,
-                                                true,
-                                                cx,
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("appearance-preview")
-                                            .test_support()
-                                            .flex()
-                                            .gap(rems(1.))
-                                            .children([false, true].map(|light| {
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .p(rems(1.))
-                                                    .rounded(px(8.))
-                                                    .border_1()
-                                                    .border_color(color(
-                                                        mode,
-                                                        "--td-border-level-1-color",
-                                                    ))
-                                                    .bg(color(mode, "--td-bg-color-page"))
-                                                    .child(
-                                                        div()
-                                                            .mb(rems(0.75))
-                                                            .text_size(rems(0.875))
-                                                            .line_height(px(22.))
-                                                            .font_weight(FontWeight::SEMIBOLD)
-                                                            .relative()
-                                                            .top(px(-0.5))
-                                                            .child(self.t(if light {
-                                                                "settings.appearance.trafficLightPreviewTitle"
-                                                            } else {
-                                                                "settings.appearance.windowsPreviewTitle"
-                                                            })),
-                                                    )
-                                                    .child(self.mock_title_bar(
-                                                        light,
-                                                        self.t(if light {
-                                                            "settings.appearance.trafficLightPreviewBar"
-                                                        } else {
-                                                            "settings.appearance.windowsPreviewBar"
-                                                        }),
-                                                    ))
-                                            })),
-                                    ),
-                            )
-                            .child(self.divider())
-                            .child(
-                                div()
-                                    .id("appearance-close-behavior")
-                                    .test_support()
-                                    .child(self.setting_label(
-                                        self.t("settings.appearance.closeBehavior"),
-                                        self.t("settings.appearance.closeBehaviorDesc"),
-                                narrow,
-                                    ))
-                                    .child(self.close_behavior_control(cx)),
-                            )
-                    }),
-            );
+                    .child(
+                        self.lyric_font_item(
+                            "appearance-close-behavior",
+                            self.t("settings.appearance.closeBehavior"),
+                            Some(self.t("settings.appearance.closeBehaviorDesc")),
+                            close_behavior,
+                            false,
+                        )
+                        .test_support(),
+                    ),
+            )
+        }
+        .test_support();
         let rate = self.app_settings.lyric_font_rate;
         let weight = self.app_settings.lyric_font_weight;
         let family = self.app_settings.lyric_font_family.clone();
@@ -829,18 +648,13 @@ impl Mio {
             other => other.to_string().into(),
         };
         let lyric_font = self
-            .setting_card(
-                "appearance-lyric-font",
-                self.t("settings.lyricFont.title"),
-                narrow,
-            )
+            .setting_card("appearance-lyric-font", self.t("settings.lyricFont.title"))
             .test_support()
             .child(
                 div()
-                    .px(px(if narrow { 14. } else { 24. }))
-                    .pb(px(if narrow { 14. } else { 16. }))
-                    // `.t-card__body` starts 16px below the title row on desktop.
-                    .pt(px(if narrow { 8. } else { 16. }))
+                    .px(px(18.))
+                    .pb(px(4.))
+                    .pt(px(0.))
                     .flex()
                     .flex_col()
                     .child(
@@ -850,10 +664,9 @@ impl Mio {
                             Some(self.t("settings.lyricFont.lyricFontDesc")),
                             div()
                                 .w_full()
-                                .child(self.lyric_font_selector(narrow, cx))
+                                .child(self.lyric_font_selector(cx))
                                 .into_any_element(),
                             true,
-                            narrow,
                         )
                         .mt(px(0.))
                         .test_support(),
@@ -866,7 +679,6 @@ impl Mio {
                             self.stepper(
                                 "lyric-rate",
                                 format!("{rate:.1}"),
-                                narrow,
                                 rate > 0.1 + 1e-3,
                                 rate < 2. - 1e-3,
                                 |this, delta, cx| {
@@ -881,7 +693,6 @@ impl Mio {
                                 cx,
                             ),
                             false,
-                            narrow,
                         )
                         .test_support(),
                     )
@@ -892,7 +703,6 @@ impl Mio {
                             Some(weight.to_string()),
                             div()
                                 .w(px(200.))
-                                .when(narrow, |slider| slider.h(px(12.)).flex().items_center())
                                 .child(playback_slider(
                                     &self.settings_ui.lyric_weight,
                                     &self.settings_ui.lyric_weight_pressed,
@@ -902,7 +712,6 @@ impl Mio {
                                 ))
                                 .into_any_element(),
                             false,
-                            narrow,
                         )
                         .test_support(),
                     )
@@ -910,13 +719,10 @@ impl Mio {
                         div()
                             .id("lyric-font-preview")
                             .test_support()
-                            .mt(px(if narrow { 10. } else { 12. }))
-                            .p(if narrow {
-                                AbsoluteLength::from(px(12.))
-                            } else {
-                                rems(1.).into()
-                            })
-                            .rounded(rems(0.5))
+                            .mt(px(8.))
+                            .mb(px(6.))
+                            .p(px(10.))
+                            .rounded(px(12.))
                             .border_1()
                             .border_color(color(mode, "--td-border-level-1-color"))
                             .bg(color(mode, "--td-bg-color-page"))
@@ -936,12 +742,8 @@ impl Mio {
                                     .text_color(color(mode, "--td-text-color-primary"))
                                     .font_family(preview_family)
                                     .font_weight(FontWeight(weight as f32))
-                                    .text_size(px(if narrow { 32. } else { (36. * rate).round() }))
-                                    .line_height(px(if narrow {
-                                        44.
-                                    } else {
-                                        (36. * rate).round() * 1.4 - 0.9
-                                    }))
+                                    .text_size(px((36. * rate).round()))
+                                    .line_height(px((36. * rate).round() * 1.4 - 0.9))
                                     .child(self.t("settings.lyricFont.fontPreviewText")),
                             ),
                     ),
@@ -951,35 +753,15 @@ impl Mio {
             .setting_card(
                 "appearance-desktop-lyric",
                 self.t("settings.desktopLyric.title"),
-                narrow,
             )
             .test_support()
             .child(
                 div()
-                    .px(px(if narrow { 14. } else { 24. }))
-                    .pb(px(if narrow { 14. } else { 16. }))
-                    // `.t-card__body` starts 16px below the title row on desktop.
-                    .pt(px(if narrow { 8. } else { 16. }))
+                    .px(px(18.))
+                    .pb(px(4.))
+                    .pt(px(0.))
                     .flex()
                     .flex_col()
-                    .child(
-                        self.lyric_font_item(
-                            "desktop-lyric-switch",
-                            self.t("settings.desktopLyric.lyricSwitch"),
-                            Some(self.t("settings.desktopLyric.lyricSwitchDesc")),
-                            Switch::new("desktop-lyric-open")
-                                .accessibility_label(self.t("settings.desktopLyric.lyricSwitch"))
-                                .checked(self.desktop_lyric.is_some())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.toggle_desktop_lyric(window.scale_factor(), cx);
-                                }))
-                                .into_any_element(),
-                            false,
-                            narrow,
-                        )
-                        .mt(px(0.))
-                        .test_support(),
-                    )
                     .child(
                         self.lyric_font_item(
                             "desktop-lyric-size",
@@ -988,7 +770,6 @@ impl Mio {
                             self.stepper(
                                 "desktop-lyric-size-step",
                                 (style.font_size.round() as i32).to_string(),
-                                narrow,
                                 style.font_size > 12.,
                                 style.font_size < 96.,
                                 |this, delta, cx| {
@@ -1003,8 +784,8 @@ impl Mio {
                                 cx,
                             ),
                             false,
-                            narrow,
                         )
+                        .mt(px(0.))
                         .test_support(),
                     )
                     .child(
@@ -1016,7 +797,7 @@ impl Mio {
                                 .w(px(120.))
                                 .child(
                                     self.settings_select(&self.settings_ui.desktop_weight)
-                                        .h(px(if narrow { 44. } else { 32. }))
+                                        .h(px(32.))
                                         .accessibility_label(
                                             self.t("settings.desktopLyric.fontWeight"),
                                         )
@@ -1025,7 +806,6 @@ impl Mio {
                                 )
                                 .into_any_element(),
                             false,
-                            narrow,
                         )
                         .test_support(),
                     )
@@ -1037,7 +817,6 @@ impl Mio {
                             div()
                                 .flex()
                                 .items_center()
-                                .when(narrow, |control| control.w_full())
                                 .gap(px(8.))
                                 .child(
                                     div()
@@ -1050,30 +829,20 @@ impl Mio {
                                         )),
                                 )
                                 .child(
-                                    div()
-                                        .w(px(140.))
-                                        .when(narrow, |input| input.flex_1())
-                                        .child(
-                                            Input::new(&self.settings_ui.desktop_color)
-                                                .bg(color(mode, "--td-bg-color-specialcomponent"))
-                                                .border_color(color(
-                                                    mode,
-                                                    "--td-border-level-2-color",
-                                                ))
-                                                .text_size(px(14.))
-                                                .line_height(px(22.))
-                                                .id("desktop-lyric-color-input")
-                                                .h(px(if narrow { 44. } else { 32. }))
-                                                .when(narrow, |input| input.min_h(px(44.)))
-                                                .rounded(px(3.))
-                                                .aria_label(
-                                                    self.t("settings.desktopLyric.lyricColor"),
-                                                ),
-                                        ),
+                                    div().w(px(140.)).child(
+                                        Input::new(&self.settings_ui.desktop_color)
+                                            .bg(color(mode, "--td-bg-color-specialcomponent"))
+                                            .border_color(color(mode, "--td-border-level-2-color"))
+                                            .text_size(px(14.))
+                                            .line_height(px(22.))
+                                            .id("desktop-lyric-color-input")
+                                            .h(px(32.))
+                                            .rounded(px(3.))
+                                            .aria_label(self.t("settings.desktopLyric.lyricColor")),
+                                    ),
                                 )
                                 .into_any_element(),
                             false,
-                            narrow,
                         )
                         .test_support(),
                     )
@@ -1086,7 +855,7 @@ impl Mio {
                                 .w(px(120.))
                                 .child(
                                     self.settings_select(&self.settings_ui.desktop_position)
-                                        .h(px(if narrow { 44. } else { 32. }))
+                                        .h(px(32.))
                                         .accessibility_label(
                                             self.t("settings.desktopLyric.lyricPosition"),
                                         )
@@ -1095,7 +864,6 @@ impl Mio {
                                 )
                                 .into_any_element(),
                             false,
-                            narrow,
                         )
                         .test_support(),
                     )
@@ -1105,6 +873,7 @@ impl Mio {
                             self.t("settings.desktopLyric.showYrc"),
                             Some(self.t("settings.desktopLyric.showYrcDesc")),
                             Switch::new("desktop-lyric-show-yrc")
+                                .color(crate::skin::glass::switch_on())
                                 .accessibility_label(self.t("settings.desktopLyric.showYrc"))
                                 .checked(style.show_yrc)
                                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -1113,7 +882,6 @@ impl Mio {
                                 }))
                                 .into_any_element(),
                             false,
-                            narrow,
                         )
                         .test_support(),
                     )
@@ -1123,6 +891,7 @@ impl Mio {
                             self.t("settings.desktopLyric.showTran"),
                             None,
                             Switch::new("desktop-lyric-show-tran")
+                                .color(crate::skin::glass::switch_on())
                                 .accessibility_label(self.t("settings.desktopLyric.showTran"))
                                 .checked(style.show_tran)
                                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -1131,7 +900,6 @@ impl Mio {
                                 }))
                                 .into_any_element(),
                             false,
-                            narrow,
                         )
                         .test_support(),
                     ),
@@ -1140,16 +908,28 @@ impl Mio {
         fn gap<E: Styled + IntoElement>(content: E, margin: f32) -> AnyElement {
             content.mb(px(margin)).into_any_element()
         }
-        vec![
-            gap(basic, if narrow { 20. } else { 24. }),
-            gap(lyric_font, if narrow { 10. } else { 24. }),
-            gap(desktop_lyric, if narrow { 0. } else { 24. }),
-        ]
+        if columns {
+            // Font and desktop lyric stand side by side and stretch to one height.
+            let pair = div()
+                .flex()
+                .items_stretch()
+                .gap(px(12.))
+                .mb(px(10.))
+                .child(lyric_font.flex_1().min_w_0())
+                .child(desktop_lyric.flex_1().min_w_0());
+            vec![gap(basic, 10.), pair.into_any_element()]
+        } else {
+            vec![
+                gap(basic, 10.),
+                gap(lyric_font, 10.),
+                gap(desktop_lyric, 10.),
+            ]
+        }
     }
 
-    fn storage_groups(
+    pub(super) fn storage_groups(
         &mut self,
-        narrow: bool,
+        columns: bool,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -1191,12 +971,14 @@ impl Mio {
                     .child(self.t(key))
             }),
         );
-        let mut groups = self.storage_directory_groups(narrow, cx);
-        groups.extend(vec![
-            self.setting_group(
+        let [directory, cache, strategy, scan, import]: [Stateful<Div>; 5] = self
+            .storage_directory_groups(cx)
+            .try_into()
+            .unwrap_or_else(|_| unreachable!("five directory groups"));
+        let filename = self
+            .setting_group(
                 "storage-filename",
                 Some(self.t("settings.storage.filenameFormat")),
-                narrow,
             )
             .child(
                 div()
@@ -1222,62 +1004,97 @@ impl Mio {
                     .text_size(px(13.))
                     .child(div().child(self.t("settings.storage.preview")))
                     .child(div().child(preview)),
-            )
-            .into_any_element(),
-            self.tag_settings(narrow, cx).into_any_element(),
-        ]);
-        groups
+            );
+        let tags = self.tag_settings(cx);
+        if columns {
+            // Both sides of a band are half the width, whatever their padding (a flex basis of
+            // zero would leave a card wider than a bare column).
+            // Two bands of two: the directories beside the cache cards, the tags beside the
+            // import and the file name. A column ends with the card that stretches to its mate.
+            let stack = |cards: Vec<AnyElement>| {
+                div()
+                    .w(relative(0.5))
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .children(cards)
+                    .into_any_element()
+            };
+            let band = |left: AnyElement, right: AnyElement| {
+                div()
+                    .flex()
+                    .items_stretch()
+                    .gap(px(12.))
+                    .child(left)
+                    .child(right)
+                    .into_any_element()
+            };
+            return vec![
+                band(
+                    directory
+                        .w(relative(0.5))
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .into_any_element(),
+                    stack(vec![
+                        cache.into_any_element(),
+                        strategy.into_any_element(),
+                        scan.flex_1().into_any_element(),
+                    ]),
+                ),
+                band(
+                    stack(vec![
+                        import.into_any_element(),
+                        filename.flex_1().into_any_element(),
+                    ]),
+                    tags.w(relative(0.5))
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .into_any_element(),
+                ),
+            ];
+        }
+        vec![
+            directory.into_any_element(),
+            cache.into_any_element(),
+            strategy.into_any_element(),
+            scan.into_any_element(),
+            import.into_any_element(),
+            filename.into_any_element(),
+            tags.into_any_element(),
+        ]
     }
 
-    fn about_groups(&mut self, narrow: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The "about us" sentence with its two links, underlined: the link colour alone does not
+    /// stand out from the text.
+    pub(super) fn about_intro(&self) -> InteractiveText {
         let mode = self.ui_colors();
-        let description = |text: String| {
-            div()
-                .mt(px(4.))
-                .text_size(px(13.6))
-                .line_height(relative(1.6))
-                .text_color(color(mode, "--td-text-color-secondary"))
-                .child(text)
-        };
-        let notice = |title: String, text: String| {
-            div()
-                .mt(px(12.))
-                .child(
-                    div()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .child(description(text))
-        };
         let intro_template = self.t("settings.about.aboutIntro");
         let link = "CeruMusic";
         let author = "时迁酱";
-        let (intro, links) = {
-            let mut text = String::new();
-            let mut ranges: Vec<(std::ops::Range<usize>, &'static str)> = Vec::new();
-            let mut rest = intro_template.as_str();
-            let urls = [
-                Some("https://github.com/timeshiftsauce/CeruMusic"),
-                None,
-                Some("https://ceru.docs.shiqianjiang.cn/"),
-            ];
-            let values = [link, author, link];
-            for (index, (value, url)) in values.into_iter().zip(urls).enumerate() {
-                let marker = format!("{{{index}}}");
-                if let Some(at) = rest.find(&marker) {
-                    text.push_str(&rest[..at]);
-                    let start = text.len();
-                    text.push_str(value);
-                    if let Some(url) = url {
-                        ranges.push((start..text.len(), url));
-                    }
-                    rest = &rest[at + marker.len()..];
+        let mut text = String::new();
+        let mut links: Vec<(std::ops::Range<usize>, &'static str)> = Vec::new();
+        let mut rest = intro_template.as_str();
+        let urls = [
+            Some("https://github.com/timeshiftsauce/CeruMusic"),
+            None,
+            Some("https://ceru.docs.shiqianjiang.cn/"),
+        ];
+        let values = [link, author, link];
+        for (index, (value, url)) in values.into_iter().zip(urls).enumerate() {
+            let marker = format!("{{{index}}}");
+            if let Some(at) = rest.find(&marker) {
+                text.push_str(&rest[..at]);
+                let start = text.len();
+                text.push_str(value);
+                if let Some(url) = url {
+                    links.push((start..text.len(), url));
                 }
+                rest = &rest[at + marker.len()..];
             }
-            text.push_str(rest);
-            (text, ranges)
-        };
+        }
+        text.push_str(rest);
         let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = links
             .iter()
             .map(|(range, _)| {
@@ -1285,6 +1102,10 @@ impl Mio {
                     range.clone(),
                     HighlightStyle {
                         color: Some(color(mode, "--td-brand-color")),
+                        underline: Some(UnderlineStyle {
+                            thickness: px(1.),
+                            ..Default::default()
+                        }),
                         ..Default::default()
                     },
                 )
@@ -1293,191 +1114,14 @@ impl Mio {
         let click_ranges: Vec<std::ops::Range<usize>> =
             links.iter().map(|(range, _)| range.clone()).collect();
         let urls: Vec<&'static str> = links.iter().map(|(_, url)| *url).collect();
-        let support_card = |id: &'static str,
-                            title: String,
-                            text: String,
-                            points: Vec<String>,
-                            qr: AnyElement,
-                            caption: String| {
-            div()
-                .id(id)
-                .mt(px(16.))
-                .p(px(16.))
-                .flex()
-                .when(narrow, |card| card.flex_col())
-                .gap(px(16.))
-                .rounded(px(12.))
-                .border_1()
-                .border_color(color(mode, "--td-border-level-1-color"))
-                .bg(color(mode, "--td-bg-color-page"))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(15.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .child(description(text))
-                        .children(points.into_iter().map(|point| {
-                            div()
-                                .mt(px(4.))
-                                .text_size(px(13.))
-                                .text_color(color(mode, "--td-text-color-secondary"))
-                                .child(format!("· {point}"))
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(qr)
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(color(mode, "--td-text-color-secondary"))
-                                .child(caption),
-                        ),
-                )
-        };
-        let qr = |source: ImageSource| {
-            img(source)
-                .size(px(132.))
-                .rounded(px(8.))
-                .object_fit(ObjectFit::Contain)
-                .into_any_element()
-        };
-        let version = format!("v{}", env!("CARGO_PKG_VERSION"));
-        vec![
-            self.setting_group("about-header", None, narrow)
-                .items_center()
-                .text_center()
-                .py(px(if narrow { 14. } else { 40. }))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(16.))
-                        .mb(px(16.))
-                        .child(img("images/icon.png").size(px(56.)).rounded(px(12.)))
-                        .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .gap(px(12.))
-                                .child(
-                                    div()
-                                        .text_size(rems(1.75))
-                                        .font_weight(FontWeight::EXTRA_BOLD)
-                                        .child("Mio Music"),
-                                )
-                                .child(
-                                    div()
-                                        .px(px(10.))
-                                        .py(px(3.))
-                                        .rounded(px(16.))
-                                        .text_size(rems(0.75))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .border_1()
-                                        .border_color(color(mode, "--td-brand-color-3"))
-                                        .bg(color(mode, "--td-brand-color-1"))
-                                        .text_color(color(mode, "--td-brand-color-6"))
-                                        .child(version),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .max_w(px(420.))
-                        .text_size(rems(0.9))
-                        .line_height(relative(1.6))
-                        .text_color(color(mode, "--td-text-color-secondary"))
-                        .child(self.t("settings.about.description")),
-                )
-                .into_any_element(),
-            self.setting_group(
-                "about-version",
-                Some(self.t("settings.about.versionInfo")),
-                narrow,
-            )
-            .child(self.update_section(narrow, cx))
-            .into_any_element(),
-            self.setting_group("about-legal", Some(self.t("settings.about.legalNotice")), narrow)
-                .child(notice(
-                    self.t("settings.about.dataResponsibility"),
-                    self.t("settings.about.dataResponsibilityDesc"),
-                ))
-                .child(notice(
-                    self.t("settings.about.copyrightCompliance"),
-                    self.t("settings.about.copyrightComplianceDesc"),
-                ))
-                .child(notice(
-                    self.t("settings.about.usageRestriction"),
-                    self.t("settings.about.usageRestrictionDesc"),
-                ))
-                .child(
-                    div()
-                        .mt(px(24.))
-                        .mb(px(8.))
-                        .text_size(px(if narrow { 16. } else { 18. }))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.t("settings.about.aboutUs")),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.6))
-                        .line_height(relative(1.7))
-                        .text_color(color(mode, "--td-text-color-secondary"))
-                        .child(
-                            InteractiveText::new(
-                                "about-intro",
-                                StyledText::new(intro).with_highlights(highlights),
-                            )
-                            .on_click(click_ranges, move |index, _, cx| {
-                                if let Some(url) = urls.get(index) {
-                                    cx.open_url(url);
-                                }
-                            }),
-                        ),
-                )
-                .child(support_card(
-                    "about-current-author",
-                    self.t("settings.about.supportCurrentAuthorTitle"),
-                    self.t("settings.about.supportCurrentAuthorText"),
-                    vec![
-                        self.t("settings.about.supportPointMaintenance"),
-                        self.t("settings.about.supportPointCompatibility"),
-                        self.t("settings.about.supportPointTransparency"),
-                    ],
-                    qr(img_source("images/current-author-sponsor-qr.jpg")),
-                    self.t("settings.about.supportQrCaption"),
-                ))
-                .child(support_card(
-                    "about-original-author",
-                    self.t("settings.about.originalAuthorTitle"),
-                    self.t("settings.about.sponsorText"),
-                    vec![
-                        self.t("settings.about.originalAuthorPoint"),
-                        self.t("settings.about.sponsorHint"),
-                    ],
-                    qr(img_source("https://oss.shiqianjiang.cn/storage/default/20250907/image-2025082711173bb1bba3608ef15d0e1fb485f80f29c728186.png")),
-                    self.t("settings.about.sponsorQrCaption"),
-                ))
-                .into_any_element(),
-        ]
+        InteractiveText::new(
+            "about-intro",
+            StyledText::new(text).with_highlights(highlights),
+        )
+        .on_click(click_ranges, move |index, _, cx| {
+            if let Some(url) = urls.get(index) {
+                cx.open_url(url);
+            }
+        })
     }
-
-    /// The "前往插件管理" button of the music source category (`switch-category`).
-    pub(super) fn switch_to_plugins(&mut self, cx: &mut Context<Self>) {
-        self.settings_ui.category = Category::Plugins;
-        cx.notify();
-    }
-}
-
-fn img_source(path: &'static str) -> ImageSource {
-    ImageSource::from(path)
 }

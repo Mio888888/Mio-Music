@@ -57,6 +57,13 @@ impl OnlinePlaylistView {
     }
 }
 
+/// Column widths of the online song lists.
+pub(super) const INDEX: f32 = 50.;
+pub(super) const ALBUM: f32 = 200.;
+pub(super) const LIKED: f32 = 60.;
+pub(super) const DOWNLOAD: f32 = 44.;
+pub(super) const DURATION: f32 = 70.;
+
 impl Mio {
     pub(super) fn open_online_playlist(
         &mut self,
@@ -273,39 +280,24 @@ impl Mio {
 
     pub(super) fn online_playlist_page(
         &self,
-        narrow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mode = self.ui_colors();
         let state = &self.song_view.online_playlist;
         let compact = state.scroll.0.borrow().base_handle.offset().y < px(-100.);
-        let rem = if narrow {
-            16.
-        } else {
-            f32::from(window.rem_size())
-        };
-        let playlist_header = self.album_header(narrow, compact, rem, window, cx);
-        let mut content = div()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .when(!narrow, |content| content.rounded(px(12.)))
-            .bg(color(mode, "--song-list-content-bg"));
+        let rem = f32::from(window.rem_size());
+        let playlist_header = self.album_header(compact, rem, window, cx);
+        let mut content = super::song_view::song_panel(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden(),
+        );
         match &state.songs {
-            Remote::Idle | Remote::Loading if narrow => {
-                content = content.child(
-                    div()
-                        .size_full()
-                        .overflow_hidden()
-                        .flex()
-                        .flex_col()
-                        .children((0..12).map(|_| playlist_song_skeleton())),
-                );
-            }
             Remote::Idle | Remote::Loading => {
                 content = content.child(
                     div()
@@ -328,15 +320,17 @@ impl Mio {
                 content = content
                     .child(self.search_message(&self.t("music.search.searchFailed"), error, mode))
                     .child(
-                        Button::new("online-playlist-retry")
-                            .label(self.t("common.retry"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if let Some(reference) =
-                                    this.song_view.online_playlist.header.clone()
-                                {
-                                    this.restore_online_playlist(reference, window, cx);
-                                }
-                            })),
+                        div().flex().justify_center().pb(px(24.)).child(
+                            Button::new("online-playlist-retry")
+                                .label(self.t("common.retry"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Some(reference) =
+                                        this.song_view.online_playlist.header.clone()
+                                    {
+                                        this.restore_online_playlist(reference, window, cx);
+                                    }
+                                })),
+                        ),
                     );
             }
             Remote::Ready(songs) if songs.is_empty() => {
@@ -349,13 +343,13 @@ impl Mio {
             Remote::Ready(_) => {
                 let rows = self.filtered_songs(cx);
                 let count = rows.len();
-                content = content.child(
+                content = content.child(self.online_song_columns()).child(
                     uniform_list(
                         "online-playlist-rows",
                         count,
                         cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                             range
-                                .map(|index| this.online_song_row(&rows[index], index, narrow, cx))
+                                .map(|index| this.online_song_row(&rows[index], index, cx))
                                 .collect::<Vec<_>>()
                         }),
                     )
@@ -377,9 +371,7 @@ impl Mio {
                         });
                     })),
                 );
-                if state.loading_more && narrow {
-                    content = content.child(playlist_song_skeleton());
-                } else if state.loading_more {
+                if state.loading_more {
                     content = content.child(
                         div()
                             .h(px(44.))
@@ -406,10 +398,89 @@ impl Mio {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .when(!narrow, |page| page.p(px(20.)))
+            .p(px(20.))
             .bg(color(mode, "--search-bg"))
             .child(playlist_header)
             .child(content)
+    }
+
+    fn showing_chart(&self) -> bool {
+        self.navigation.current() == Page::OnlinePlaylist
+            && self
+                .song_view
+                .online_playlist
+                .header
+                .as_ref()
+                .is_some_and(|header| header.is_chart())
+    }
+
+    /// A song's place in the chart, which searching the list must not renumber.
+    fn chart_rank(&self, id: &str) -> Option<usize> {
+        if !self.showing_chart() {
+            return None;
+        }
+        let Remote::Ready(songs) = &self.song_view.online_playlist.songs else {
+            return None;
+        };
+        songs
+            .iter()
+            .position(|song| song.id == id)
+            .map(|index| index + 1)
+    }
+
+    /// Column heading matching the cells of `online_song_row`.
+    pub(super) fn online_song_columns(&self) -> impl IntoElement {
+        let mode = self.ui_colors();
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .h(px(40.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .border_b_1()
+            .border_color(color(mode, "--song-list-header-border"))
+            .text_size(px(12.))
+            .text_color(color(mode, "--song-list-header-text"))
+            .child(div().w(px(INDEX)).flex_shrink_0().text_center().child(
+                if !self.showing_chart() {
+                    "#"
+                } else if self.english {
+                    "Rank"
+                } else {
+                    "排名"
+                },
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pl(px(10.))
+                    .child(self.t("music.songList.title")),
+            )
+            .child(
+                div()
+                    .w(self.album_column(ALBUM))
+                    .flex_shrink_0()
+                    .px(px(10.))
+                    .child(self.t("music.songList.album")),
+            )
+            .child(
+                div()
+                    .w(px(LIKED))
+                    .flex_shrink_0()
+                    .text_center()
+                    .child(self.t("music.songList.liked")),
+            )
+            .child(div().w(px(DOWNLOAD)).flex_shrink_0())
+            .child(
+                div()
+                    .w(px(DURATION))
+                    .flex_shrink_0()
+                    .text_center()
+                    .child(self.t("music.songList.duration")),
+            )
     }
 
     /// Fetch remaining pages before replacing the queue with the complete filtered list.
@@ -477,7 +548,6 @@ impl Mio {
         &self,
         song: &Song,
         index: usize,
-        narrow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mode = self.ui_colors();
@@ -485,11 +555,7 @@ impl Mio {
             .player
             .song()
             .is_some_and(|active| active.id == song.id);
-        let album_suffix = if song.album.is_empty() {
-            String::new()
-        } else {
-            format!(" - {}", song.album)
-        };
+        let group = SharedString::from(format!("online-song-group-{index}"));
         let duration = if song.duration == 0 {
             "--:--".to_owned()
         } else {
@@ -510,17 +576,74 @@ impl Mio {
             cx.stop_propagation();
             this.download_songs(vec![download_song.clone()], window, cx);
         }));
+        let rank = self.chart_rank(&song.id);
+        let position = match rank {
+            // Gold, silver and bronze for the first three places.
+            Some(place @ 1..=3) => div()
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(rgb([0xffd166, 0xdbe3ec, 0xeaa97c][place - 1]))
+                .text_color(rgb(0x232a31))
+                .font_weight(FontWeight::BOLD)
+                .child(place.to_string()),
+            Some(place) => div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(place.to_string()),
+            None => div().child(format!("{:02}", index + 1)),
+        };
+        let number = div()
+            .w(px(INDEX))
+            .flex_shrink_0()
+            .relative()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(13.))
+            .text_color(color(mode, "--td-text-color-placeholder"))
+            .when(!playing, |cell| {
+                cell.child(position.group_hover(group.clone(), |number| number.opacity(0.)))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(color(mode, "--td-brand-color"))
+                    .when(!playing, |play| play.opacity(0.))
+                    .group_hover(group.clone(), |play| play.opacity(1.))
+                    .child(glyph("bofang").text_size(px(16.))),
+            );
+        let cell = |width: f32| div().w(px(width)).flex_shrink_0().flex().justify_center();
+        let like = self.favorite_button(
+            SharedString::from(format!("online-song-like-{index}")),
+            Some(song),
+            true,
+            cx,
+        );
         div()
             .id(SharedString::from(format!("online-song-{index}")))
+            .group(group.clone())
             .role(gpui_kit::Role::Button)
             .aria_label(self.online_song_accessibility_label(song))
             .w_full()
-            .h(px(if narrow { 72. } else { 56. }))
-            .px(px(if narrow { 10. } else { 12. }))
-            .rounded(px(6.))
+            .h(px(56.))
+            .px(px(10.))
+            .rounded(px(14.))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .border_1()
+            .border_color(if playing {
+                white().opacity(0.48)
+            } else {
+                transparent_black()
+            })
             .min_w_0()
             .cursor_pointer()
             .bg(if playing {
@@ -528,7 +651,16 @@ impl Mio {
             } else {
                 transparent_black()
             })
-            .hover(move |el| el.bg(color(mode, "--theme-hover-bg")))
+            .hover(move |el| {
+                el.bg(color(
+                    mode,
+                    if playing {
+                        "--song-list-item-playing"
+                    } else {
+                        "--theme-hover-bg"
+                    },
+                ))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.online.is_none() {
                     return;
@@ -543,15 +675,13 @@ impl Mio {
                     this.song_context_actions(menu_song.clone(), event.position, window, cx);
                 }),
             )
+            .child(number)
             .child(
                 div()
-                    .w(px(if narrow { 26. } else { 32. }))
                     .flex_shrink_0()
-                    .text_size(px(12.))
-                    .text_color(color(mode, "--theme-text-secondary"))
-                    .child((index + 1).to_string()),
+                    .pl(px(10.))
+                    .child(self.song_row_thumbnail(song)),
             )
-            .child(self.song_row_thumbnail(song))
             .child(
                 div()
                     .flex_1()
@@ -562,7 +692,8 @@ impl Mio {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(if narrow { 15. } else { 14. }))
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(color(mode, "--theme-text-primary"))
                             .child(song.title.clone()),
                     )
@@ -575,34 +706,30 @@ impl Mio {
                             .text_color(color(mode, "--theme-text-secondary"))
                             .items_center()
                             .gap(px(4.))
-                            .when(!narrow, |row| row.child(self.online_song_badges(song)))
+                            .child(self.online_song_badges(song))
                             .child(self.song_artist_label(
                                 song,
                                 SharedString::from(format!("online-song-singer-{index}")),
                                 cx,
-                            ))
-                            .child(div().min_w_0().truncate().child(album_suffix)),
-                    )
-                    .when(narrow, |info| {
-                        info.child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(self.online_song_badges(song)),
-                        )
-                    }),
+                            )),
+                    ),
             )
-            .child(self.favorite_button(
-                SharedString::from(format!("online-song-like-{index}")),
-                Some(song),
-                true,
-                cx,
-            ))
-            .child(download)
             .child(
                 div()
-                    .ml(px(8.))
-                    .w(px(44.))
+                    .w(self.album_column(ALBUM))
+                    .flex_shrink_0()
+                    .px(px(10.))
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(color(mode, "--song-list-album-color"))
+                    .child(song.album.clone()),
+            )
+            .child(cell(LIKED).child(like))
+            .child(cell(DOWNLOAD).child(download))
+            .child(
+                div()
+                    .w(px(DURATION))
+                    .text_center()
                     .flex_shrink_0()
                     .text_size(px(12.))
                     .text_color(color(mode, "--theme-text-secondary"))
@@ -610,35 +737,4 @@ impl Mio {
             )
             .into_any_element()
     }
-}
-
-fn playlist_song_skeleton() -> impl IntoElement {
-    use gpui_kit::component::skeleton::Skeleton;
-    div()
-        .h(px(72.))
-        .w_full()
-        .flex_shrink_0()
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .child(Skeleton::new().w(px(16.)).h(px(12.)).flex_shrink_0())
-        .child(
-            Skeleton::new()
-                .size(px(40.))
-                .rounded(px(4.))
-                .flex_shrink_0(),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .child(Skeleton::new().w(relative(0.8)).h(px(15.)))
-                .child(Skeleton::new().secondary().w(relative(0.6)).h(px(12.)))
-                .child(Skeleton::new().secondary().w(relative(0.5)).h(px(14.))),
-        )
-        .child(Skeleton::new().w(px(28.)).h(px(12.)).flex_shrink_0())
 }

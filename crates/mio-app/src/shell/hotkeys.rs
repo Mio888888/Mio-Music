@@ -25,6 +25,25 @@ struct HotkeyRecorder {
     focus: FocusHandle,
 }
 
+/// One row of a list that is a grid of two columns on a wide window: half the width, with the
+/// gutter between the halves; a last row that would stand alone takes the whole width.
+fn grid_cell<E: Styled>(row: E, at: usize, total: usize, wide: bool) -> E {
+    if !wide {
+        return row;
+    }
+    // Rows side by side keep to one height, so their hairlines line up.
+    let row = row.min_h(px(60.));
+    if at % 2 == 0 && at + 1 == total {
+        return row.w_full();
+    }
+    let row = row.w(relative(0.5));
+    if at % 2 == 0 {
+        row.pr(px(18.))
+    } else {
+        row.pl(px(18.))
+    }
+}
+
 impl Mio {
     /// Loads the saved configuration, registers it with the system and starts listening to the
     /// hotkeys and the media keys. Called once for the real application.
@@ -301,44 +320,17 @@ impl Mio {
         });
         let focus = recorder.read(cx).focus.clone();
         window.open_dialog(cx, move |dialog, window, _| {
-            let narrow = window.viewport_size().width <= px(768.);
             let width = f32::from(window.viewport_size().width);
             let gutter = (width * 0.04).clamp(16., 24.);
             dialog
-                .w(px((width - 2. * gutter).min(if narrow {
-                    420.
-                } else {
-                    480.
-                })))
+                .w(px((width - 2. * gutter).min(480.)))
                 .margin_top(window.viewport_size().height * 0.2)
-                .when(narrow, |dialog| dialog.bottom_offset(px(12.)))
-                .rounded(px(if narrow { 22. } else { 6. }))
+                .rounded(px(6.))
                 .p(px(0.))
                 .gap(px(0.))
-                .bg(color(
-                    colors,
-                    if narrow {
-                        "--mobile-glass-bg-strong"
-                    } else {
-                        "--td-bg-color-container"
-                    },
-                ))
-                .border_color(color(
-                    colors,
-                    if narrow {
-                        "--mobile-glass-border"
-                    } else {
-                        "--td-border-level-1-color"
-                    },
-                ))
-                .overlay_tint(color(
-                    colors,
-                    if narrow {
-                        "--mobile-scrim"
-                    } else {
-                        "--td-mask-active"
-                    },
-                ))
+                .bg(color(colors, "--mobile-glass-bg-strong"))
+                .border_color(color(colors, "--td-border-level-1-color"))
+                .overlay_tint(color(colors, "--td-mask-active"))
                 // `:close-on-esc-keydown="false"` and `:close-on-overlay-click="false"`.
                 .keyboard(false)
                 .overlay_closable(false)
@@ -349,40 +341,20 @@ impl Mio {
         focus.focus(window, cx);
     }
 
-    pub(super) fn hotkey_groups(
-        &mut self,
-        narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    pub(super) fn hotkey_groups(&mut self, wide: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mode = self.ui_colors();
         let enabled = self.hotkey_config.enabled;
         let secondary = color(mode, "--td-text-color-secondary");
         let primary = color(mode, "--td-text-color-primary");
-        let title = |text: String| {
+        // On a wide window the rows fill a grid of two columns, left to right.
+        let list = || {
             div()
-                .font_weight(FontWeight::BOLD)
-                .text_color(primary)
-                .child(text)
+                .flex()
+                .when(!wide, |list| list.flex_col())
+                .when(wide, |list| list.flex_wrap())
         };
-
-        let mut rows = div()
-            .mt(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .when(!enabled, |list| list.opacity(0.6))
-            .child(
-                div().flex().justify_end().child(
-                    Button::new("hotkey-restore-default")
-                        .label(self.t("settings.hotkey.restoreDefault"))
-                        .outline()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.hotkey_config = hotkeys::Config::default();
-                            this.save_hotkeys(window, cx);
-                        })),
-                ),
-            );
-        for action in ACTIONS {
+        let mut rows = list().when(!enabled, |list| list.opacity(0.6));
+        for (at, action) in ACTIONS.into_iter().enumerate() {
             let failed = self.hotkey_failed.contains(&action);
             let binding = self.hotkey_config.binding(action);
             let shown = if binding.is_empty() {
@@ -404,73 +376,77 @@ impl Mio {
             let stem = action.locale_stem();
             let id = action.id();
             rows = rows.child(
-                div()
-                    .id(SharedString::from(format!("hotkey-row-{id}")))
-                    .flex()
-                    .when(narrow, |row| row.flex_col().items_start())
-                    .when(!narrow, |row| row.items_center().justify_between())
-                    .gap(px(12.))
-                    .p(px(12.))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(color(mode, "--settings-feature-border"))
-                    .bg(color(mode, "--settings-feature-bg"))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(primary)
-                                    .child(self.t(&format!("settings.hotkey.{stem}"))),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(secondary)
-                                    .child(self.t(&format!("settings.hotkey.{stem}Desc"))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .flex_shrink_0()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .px(px(8.))
-                                    .h(px(24.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(3.))
-                                    .bg(tag_bg)
-                                    .text_color(tag_fg)
-                                    .text_size(px(12.))
-                                    .child(shown),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("hotkey-set-{id}")))
-                                    .label(self.t("settings.hotkey.set"))
-                                    .outline()
-                                    .disabled(!enabled)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_hotkey_recorder(action, window, cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("hotkey-clear-{id}")))
-                                    .label(self.t("settings.hotkey.clear"))
-                                    .ghost()
-                                    .disabled(!enabled)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.hotkey_config.set_binding(action, "");
-                                        this.save_hotkeys(window, cx);
-                                    })),
-                            ),
-                    ),
+                grid_cell(
+                    div().id(SharedString::from(format!("hotkey-row-{id}"))),
+                    at,
+                    ACTIONS.len(),
+                    wide,
+                )
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .py(px(7.))
+                .border_t_1()
+                .border_color(color(mode, "--td-border-level-1-color"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(primary)
+                                .child(self.t(&format!("settings.hotkey.{stem}"))),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(secondary)
+                                .child(self.t(&format!("settings.hotkey.{stem}Desc"))),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .px(px(8.))
+                                .h(px(24.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(3.))
+                                .bg(tag_bg)
+                                .text_color(tag_fg)
+                                .text_size(px(12.))
+                                .child(shown),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("hotkey-set-{id}")))
+                                .label(self.t("settings.hotkey.set"))
+                                .outline()
+                                .disabled(!enabled)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_hotkey_recorder(action, window, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("hotkey-clear-{id}")))
+                                .label(self.t("settings.hotkey.clear"))
+                                .ghost()
+                                .disabled(!enabled)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.hotkey_config.set_binding(action, "");
+                                    this.save_hotkeys(window, cx);
+                                })),
+                        ),
+                ),
             );
         }
 
@@ -482,27 +458,27 @@ impl Mio {
             ("→", "inAppSeekForward"),
             ("F", "inAppFullscreen"),
         ];
-        let mut in_app_list = div().mt(px(12.)).flex().flex_col().gap(px(10.));
-        for (keys, stem) in in_app {
+        let mut in_app_list = list().mt(px(6.));
+        for (at, (keys, stem)) in in_app.into_iter().enumerate() {
             in_app_list = in_app_list.child(
-                div()
+                grid_cell(div(), at, in_app.len(), wide)
                     .flex()
-                    .when(narrow, |row| row.flex_col().items_start())
-                    .when(!narrow, |row| row.items_center().justify_between())
+                    .items_center()
+                    .justify_between()
                     .gap(px(12.))
-                    .p(px(12.))
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(color(mode, "--settings-feature-border"))
-                    .bg(color(mode, "--settings-feature-bg"))
+                    .py(px(7.))
+                    .border_t_1()
+                    .border_color(color(mode, "--td-border-level-1-color"))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap(px(4.))
                             .child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(primary)
                                     .child(self.t(&format!("settings.hotkey.{stem}"))),
                             )
@@ -530,57 +506,64 @@ impl Mio {
         }
 
         vec![
-            self.setting_group(
-                "hotkey-settings",
-                Some(self.t("settings.hotkey.title")),
-                narrow,
-            )
-            .child(
-                div()
-                    .mb(px(24.))
-                    .text_size(px(14.))
-                    .text_color(secondary)
-                    .child(self.t("settings.hotkey.description")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .mb(px(16.))
-                    .child(
-                        self.setting_item(
-                            "hotkey-enabled",
-                            self.t("settings.hotkey.enableGlobal"),
-                            Some(self.t("settings.hotkey.enableGlobalDesc")),
-                            Switch::new("hotkey-enabled-switch")
-                                .accessibility_label(self.t("settings.hotkey.enableGlobal"))
-                                .checked(enabled)
-                                .on_click(cx.listener(|this, checked: &bool, window, cx| {
-                                    this.hotkey_config.enabled = *checked;
-                                    this.save_hotkeys(window, cx);
-                                }))
-                                .into_any_element(),
-                            narrow,
+            self.setting_group("hotkey-settings", Some(self.t("settings.hotkey.title")))
+                .child(
+                    div()
+                        .mb(px(10.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(secondary)
+                                .child(self.t("settings.hotkey.description")),
                         )
-                        .mt(px(0.)),
-                    )
-                    .child(rows),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(title(self.t("settings.hotkey.inAppTitle")))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(secondary)
-                            .child(self.t("settings.hotkey.inAppDesc")),
-                    )
-                    .child(in_app_list),
-            )
-            .into_any_element(),
+                        .child(
+                            Button::new("hotkey-restore-default")
+                                .label(self.t("settings.hotkey.restoreDefault"))
+                                .outline()
+                                .when(!enabled, |button| button.opacity(0.6))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.hotkey_config = hotkeys::Config::default();
+                                    this.save_hotkeys(window, cx);
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            self.setting_item(
+                                "hotkey-enabled",
+                                self.t("settings.hotkey.enableGlobal"),
+                                Some(self.t("settings.hotkey.enableGlobalDesc")),
+                                Switch::new("hotkey-enabled-switch")
+                                    .color(crate::skin::glass::switch_on())
+                                    .accessibility_label(self.t("settings.hotkey.enableGlobal"))
+                                    .checked(enabled)
+                                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                                        this.hotkey_config.enabled = *checked;
+                                        this.save_hotkeys(window, cx);
+                                    }))
+                                    .into_any_element(),
+                            )
+                            .mt(px(0.)),
+                        )
+                        .child(rows),
+                )
+                .into_any_element(),
+            self.setting_group("hotkey-in-app", Some(self.t("settings.hotkey.inAppTitle")))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(secondary)
+                        .child(self.t("settings.hotkey.inAppDesc")),
+                )
+                .child(in_app_list)
+                .into_any_element(),
         ]
     }
 }

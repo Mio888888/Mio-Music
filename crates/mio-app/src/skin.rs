@@ -4,15 +4,19 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mio_tokens::Mode;
 use std::{cell::Cell, rc::Rc};
 
 mod dynamic_theme;
+pub mod glass;
 pub use dynamic_theme::{Colors, SongColors};
 
 pub fn color(mode: impl Into<Colors>, key: &str) -> Hsla {
     let colors = mode.into();
     let mode = colors.mode;
+    // The glass palette comes first: a cover colour tints the canvas, never the ink.
+    if let Some(value) = glass::color(mode, key) {
+        return value;
+    }
     if let Some(song) = colors.song {
         // Resolve static aliases against the same dynamic overrides as CSS var().
         let mut resolved = key;
@@ -35,23 +39,19 @@ pub fn color(mode: impl Into<Colors>, key: &str) -> Hsla {
     let [r, g, b, a] = mio_tokens::color(mode, key).unwrap_or_else(|error| panic!("{error}"));
     Hsla::from(Rgba { r, g, b, a })
 }
-/// Fill of a glass dialog. macOS blurs what is behind it, so a faint tint reads as frosted
-/// glass; other platforms have no backdrop filter and the same tint would be see-through.
+/// Fill of a glass dialog. macOS blurs what is behind it and can let a little through; other
+/// platforms have no backdrop filter, so the pane stays nearly opaque.
 pub fn glass_dialog_bg(colors: impl Into<Colors>) -> Hsla {
-    let colors = colors.into();
+    let fill = glass::overlay(colors.into().mode);
     if cfg!(target_os = "macos") {
-        color(colors, "--td-text-color-primary").opacity(0.02)
+        fill.opacity(0.88)
     } else {
-        color(colors, "--td-bg-color-container")
+        fill
     }
 }
-/// Edge of a glass dialog; a white hairline vanishes on a light solid surface.
-pub fn glass_dialog_border(colors: impl Into<Colors>) -> Hsla {
-    if cfg!(target_os = "macos") {
-        white().opacity(0.4)
-    } else {
-        color(colors, "--td-border-level-1-color")
-    }
+/// Edge of a glass dialog.
+pub fn glass_dialog_border(_: impl Into<Colors>) -> Hsla {
+    glass::overlay_border()
 }
 pub fn icon(name: &'static str) -> Icon {
     Icon::default().path(format!("icons/{name}.svg"))
@@ -90,6 +90,30 @@ pub fn colored_control(
     background: Hsla,
     hover_background: Hsla,
 ) -> gpui_kit::base::Button {
+    sized_control(
+        None,
+        id,
+        name,
+        label,
+        foreground,
+        hover,
+        background,
+        hover_background,
+    )
+}
+
+/// [`colored_control`] with a glyph size of the caller's choosing.
+#[allow(clippy::too_many_arguments)]
+pub fn sized_control(
+    glyph_size: Option<f32>,
+    id: &'static str,
+    name: &'static str,
+    label: String,
+    foreground: Hsla,
+    hover: Hsla,
+    background: Hsla,
+    hover_background: Hsla,
+) -> gpui_kit::base::Button {
     let original = match name {
         "SkipPrev" => Some("shangyishou"),
         "SkipNext" => Some("xiayishou"),
@@ -102,19 +126,14 @@ pub fn colored_control(
         "PlayList" => Some("liebiao"),
         _ => None,
     };
-    let mobile = id.starts_with("mobile-");
     let center = matches!(id, "play" | "previous" | "next");
-    let icon_size = match id {
-        "mobile-play" => 22.,
-        "mobile-previous" | "mobile-next" => 20.,
-        "mobile-queue" => 16.,
+    let icon_size = glyph_size.unwrap_or_else(|| match id {
         "volume" => 20.,
         "queue" => 21.,
         _ if center => 28.,
         _ => 18.,
-    };
+    });
     let control_size = match id {
-        _ if mobile => 44.,
         "play-mode" | "queue" | "desktop-lyrics" => 32.,
         "volume" => 28.,
         _ if center => 38.,
@@ -145,7 +164,7 @@ pub fn colored_control(
         .bg(background)
         .text_color(foreground)
         .hover(move |style| style.bg(hover_background).text_color(hover))
-        .styles(|styles| styles.disabled(|style| style.opacity(if mobile { 0.4 } else { 0.6 })))
+        .styles(|styles| styles.disabled(|style| style.opacity(0.6)))
         .focus_visible(|style| style.border_1().border_color(hover))
         .child(image)
 }
@@ -223,9 +242,7 @@ pub fn colored_playback_slider(
     let brand = palette
         .map(|colors| colors.0)
         .unwrap_or_else(|| color(mode, "--td-brand-color"));
-    let thumb = palette
-        .map(|colors| colors.1)
-        .unwrap_or_else(|| color(mode, "--td-bg-color-container"));
+    let thumb = palette.map(|colors| colors.1).unwrap_or_else(white);
     let pointer = slider_pointer(state, pressed, Axis::Horizontal, disabled);
     gpui_kit::base::Slider::new(state)
         .disabled(disabled)
@@ -273,6 +290,159 @@ pub fn colored_playback_slider(
                                 .left(relative(percentage))
                                 .top(px(-6.))
                                 .ml(px(-8.))
+                                .size(px(16.))
+                                .rounded(px(8.))
+                                .bg(thumb)
+                                .border_1()
+                                .border_color(brand),
+                        ),
+                )
+                .child(pointer),
+        )
+}
+
+const EDGE_LINE: f32 = 4.;
+
+/// The part between `from` and `to` of a line along the top edge of a rounded pane, which
+/// bends down the corners to the pane's sides. `bounds` starts at the pane's top left corner.
+fn paint_edge(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    (from, to): (Pixels, Pixels),
+    ink: Hsla,
+) {
+    if to <= from {
+        return;
+    }
+    let pane = Bounds::new(bounds.origin, size(bounds.size.width, radius * 2.));
+    let shown = Bounds::new(
+        bounds.origin + point(from, px(0.)),
+        size(to - from, radius * 2.),
+    );
+    window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
+        window.paint_quad(quad(
+            pane,
+            Corners::all(radius),
+            transparent_black(),
+            Edges {
+                top: px(EDGE_LINE),
+                ..Edges::default()
+            },
+            ink,
+            BorderStyle::Solid,
+        ));
+    });
+}
+
+/// The whole top edge of a pane in one colour.
+pub fn edge_line(radius: f32, ink: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let all = (px(0.), bounds.size.width);
+            paint_edge(window, bounds, px(radius), all, ink);
+        },
+    )
+    .w_full()
+    .h(px(EDGE_LINE))
+}
+
+/// `colored_playback_slider` as the top edge of a pane of the given inner width and corner
+/// radius: it runs to both ends of the pane and its thumb follows the corners.
+#[allow(clippy::too_many_arguments)]
+pub fn edge_playback_slider(
+    state: &Entity<gpui_kit::component::slider::SliderState>,
+    pressed: &Rc<Cell<bool>>,
+    disabled: bool,
+    mode: impl Into<Colors>,
+    cx: &App,
+    palette: Option<(Hsla, Hsla)>,
+    width: f32,
+    radius: f32,
+) -> impl IntoElement {
+    let mode = mode.into();
+    let percentage = state.read(cx).percentage().end.clamp(0., 1.);
+    let brand = palette
+        .map(|colors| colors.0)
+        .unwrap_or_else(|| color(mode, "--td-brand-color"));
+    let thumb = palette.map(|colors| colors.1).unwrap_or_else(white);
+    // A cover palette leaves the unplayed part bare.
+    let rest = palette
+        .is_none()
+        .then(|| color(mode, "--td-border-level-1-color"));
+    let gradient = palette.is_some();
+    let line = canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let width = bounds.size.width;
+            let radius = px(radius);
+            let played = width * percentage;
+            if let Some(rest) = rest {
+                paint_edge(window, bounds, radius, (played, width), rest);
+            }
+            if !gradient {
+                paint_edge(window, bounds, radius, (px(0.), played), brand);
+                return;
+            }
+            // Borders take one colour, so the gradient lives on the straight stretch.
+            let faint = brand.opacity(0.2);
+            paint_edge(window, bounds, radius, (px(0.), played.min(radius)), faint);
+            let end = played.min(width - radius);
+            if end > radius {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        bounds.origin + point(radius, px(0.)),
+                        size(end - radius, px(EDGE_LINE)),
+                    ),
+                    linear_gradient(
+                        90.,
+                        linear_color_stop(faint, 0.),
+                        linear_color_stop(brand, 0.8),
+                    )
+                    .color_space(ColorSpace::Srgb),
+                ));
+            }
+            paint_edge(window, bounds, radius, (width - radius, played), brand);
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+    // The thumb stays inside the pane and dips with the corner under it.
+    let centre = (width * percentage).clamp(7., (width - 7.).max(7.));
+    let near = centre.min(width - centre).max(0.);
+    let dip = if near < radius {
+        radius - (radius * radius - (radius - near).powi(2)).max(0.).sqrt()
+    } else {
+        0.
+    };
+    let pointer = slider_pointer(state, pressed, Axis::Horizontal, disabled);
+    gpui_kit::base::Slider::new(state)
+        .disabled(disabled)
+        .h(px(EDGE_LINE))
+        .w_full()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .h(px(16.))
+                .w_full()
+                .flex()
+                .items_center()
+                .relative()
+                .child(
+                    gpui_kit::base::SliderIndicator::new(state)
+                        .h(px(EDGE_LINE))
+                        .w_full()
+                        .relative()
+                        .child(line)
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(centre - 8.))
+                                .top(px(dip - 6.))
                                 .size(px(16.))
                                 .rounded(px(8.))
                                 .bg(thumb)
@@ -387,29 +557,6 @@ pub(crate) fn slider_pointer(
 }
 
 /// Original HomeLayout viewport-relative two-stop gradients.
-pub fn workspace_background(
-    mode: impl Into<Colors>,
-    viewport: f32,
-    area: f32,
-    start_vh: f32,
-    end_vh: f32,
-) -> Background {
-    let mode = mode.into();
-    let area = area.max(1.);
-    linear_gradient(
-        180.,
-        linear_color_stop(
-            color(mode, "--td-brand-color-4"),
-            start_vh * viewport / area,
-        ),
-        linear_color_stop(
-            color(mode, "--td-bg-color-container"),
-            end_vh * viewport / area,
-        ),
-    )
-    .color_space(ColorSpace::Srgb)
-}
-
 pub fn mixed_color(
     mode: impl Into<Colors>,
     foreground: &str,
@@ -432,41 +579,4 @@ pub fn glyph(name: &str) -> Icon {
     Icon::default()
         .path(format!("icons/nav-{name}.svg"))
         .size(rems(1.))
-}
-
-/// The reference CSS radial-gradient, rendered through GPUI's SVG image support.
-/// Intrinsic coordinates match the first 880 × 425 desktop fixture.
-pub fn guide_glow(mode: Mode) -> std::sync::Arc<Image> {
-    guide_glow_sized(mode, 880, 425)
-}
-
-/// `radial-gradient(circle at top, brand 12%, transparent 42%)` of a `width` × `height` box:
-/// the circle reaches the far corner, so its radius depends on the box.
-pub fn guide_glow_sized(mode: Mode, width: u32, height: u32) -> std::sync::Arc<Image> {
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<(bool, u32, u32), Arc<Image>>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    let key = (mode == Mode::Light, width, height);
-    if let Some(image) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
-        return image;
-    }
-    let rgba = color(mode, "--td-brand-color").to_rgb();
-    let (w, h) = (width as f32, height as f32);
-    let radius = ((w / 2.).powi(2) + h.powi(2)).sqrt() * 0.42;
-    let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><defs><radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="{}" cy="0" r="{radius}"><stop stop-color="rgb({},{},{})" stop-opacity="0.12"/><stop offset="1" stop-color="rgb({},{},{})" stop-opacity="0"/></radialGradient></defs><rect width="{width}" height="{height}" fill="url(#glow)"/></svg>"##,
-        w / 2.,
-        rgba.r * 255.,
-        rgba.g * 255.,
-        rgba.b * 255.,
-        rgba.r * 255.,
-        rgba.g * 255.,
-        rgba.b * 255.
-    );
-    let image = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
-    if let Ok(mut cache) = cache.lock() {
-        cache.insert(key, image.clone());
-    }
-    image
 }

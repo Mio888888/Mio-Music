@@ -601,28 +601,13 @@ pub fn clear_storage(store: &Storage, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn require_list(code: String) -> Result<String, String> {
-    if is_list_plugin(&code) {
-        Ok(code)
-    } else {
-        Err("这不是音乐列表插件或旧服务插件".into())
-    }
-}
-
 /// Installs a list plugin from a file.
 pub fn import_file(store: &Storage, path: &std::path::Path) -> Result<StoredListPlugin, String> {
-    install(
-        store,
-        require_list(crate::online::Online::read_plugin_file(path)?)?,
-    )
-}
-
-/// Installs a list plugin from a URL.
-pub fn import_url(store: &Storage, raw: &str) -> Result<StoredListPlugin, String> {
-    install(
-        store,
-        require_list(crate::online::Online::download_plugin(raw)?)?,
-    )
+    let code = crate::online::Online::read_plugin_file(path)?;
+    if !is_list_plugin(&code) {
+        return Err("这不是音乐列表插件或旧服务插件".into());
+    }
+    install(store, code)
 }
 
 /// Sources whose playback a list plugin provides (the user allowed it): what the playback

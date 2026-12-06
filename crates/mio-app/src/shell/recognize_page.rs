@@ -260,12 +260,7 @@ impl Mio {
             self.player.seek(start_time_ms as f64 / 1000.);
         }
     }
-    pub(super) fn recognize_page(
-        &self,
-        narrow: bool,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(super) fn recognize_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.ui_colors();
         let busy = self.recognition.busy;
         let seconds = self.recognition.progress.seconds.load(Ordering::Relaxed);
@@ -274,19 +269,11 @@ impl Mio {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.recognition.scroll)
-            .px(px(if narrow {
-                (width * 0.04).clamp(16., 24.)
-            } else {
-                28.
-            }))
-            .py(px(if narrow {
-                (width * 0.035).clamp(14., 22.)
-            } else {
-                28.
-            }))
+            .px(px(28.))
+            .py(px(28.))
             .flex()
             .flex_col()
-            .gap(px(if narrow { 14. } else { 20. }))
+            .gap(px(20.))
             .text_color(color(mode, "--td-text-color-primary"))
             .child(
                 div()
@@ -294,8 +281,8 @@ impl Mio {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .pt(px(if narrow { 8. } else { 24. }))
-                    .pb(px(if narrow { 12. } else { 16. }))
+                    .pt(px(24.))
+                    .pb(px(16.))
                     .child(
                         div()
                             .relative()
@@ -303,7 +290,7 @@ impl Mio {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .mb(px(if narrow { 18. } else { 24. }))
+                            .mb(px(24.))
                             .when(busy && self.recognition.microphone, |stage| {
                                 stage
                                     .child(
@@ -394,11 +381,7 @@ impl Mio {
                         stage
                             .child(
                                 div()
-                                    .text_size(px(if narrow {
-                                        (width * 0.07).clamp(24., 32.)
-                                    } else {
-                                        24.
-                                    }))
+                                    .text_size(px(24.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(self.t("music.recognize.tapToStart")),
                             )

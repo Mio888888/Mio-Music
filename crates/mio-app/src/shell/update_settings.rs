@@ -33,6 +33,11 @@ fn megabytes(bytes: u64) -> String {
 }
 
 impl Mio {
+    /// A newer version was found and not yet put aside with "remind me later".
+    pub(super) fn update_pending(&self) -> bool {
+        self.update_ui.update.is_some()
+    }
+
     /// `checkForUpdate`.
     pub(super) fn check_for_update(&mut self, cx: &mut Context<Self>) {
         if matches!(
@@ -151,7 +156,7 @@ impl Mio {
         }
     }
 
-    pub(super) fn update_section(&mut self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn update_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mode = self.ui_colors();
         let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
@@ -194,6 +199,7 @@ impl Mio {
                         .gap(px(8.))
                         .child(
                             Switch::new("auto-update")
+                                .color(crate::skin::glass::switch_on())
                                 .accessibility_label(self.t("settings.about.checkUpdateOnStart"))
                                 .checked(self.app_settings.auto_update)
                                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -415,7 +421,6 @@ impl Mio {
             }
             UpdateStatus::Idle | UpdateStatus::Checking => {}
         }
-        let _ = narrow;
         section.into_any_element()
     }
 }

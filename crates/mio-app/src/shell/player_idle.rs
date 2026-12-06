@@ -3,7 +3,6 @@ use super::*;
 pub(super) struct PlayerIdle {
     pub hidden: bool,
     pub manual: bool,
-    pub desktop: bool,
     since: Instant,
     timer_running: bool,
 }
@@ -12,7 +11,6 @@ impl Default for PlayerIdle {
         Self {
             hidden: false,
             manual: false,
-            desktop: true,
             since: Instant::now(),
             timer_running: false,
         }
@@ -21,14 +19,6 @@ impl Default for PlayerIdle {
 impl Mio {
     pub(super) fn wake_player(&mut self, cx: &mut Context<Self>) {
         if !self.full_player_open {
-            return;
-        }
-        // The original keeps controls visible in narrow windows, even after F1.
-        if !self.player_idle.desktop {
-            if self.player_idle.hidden {
-                self.player_idle.hidden = false;
-                cx.notify();
-            }
             return;
         }
         if self.player_idle.manual {
@@ -46,7 +36,6 @@ impl Mio {
         if self.player_idle.timer_running
             || !self.full_player_open
             || !self.auto_hide_bottom
-            || !self.player_idle.desktop
             || self.player_idle.manual
             || self.player_settings_open
             || self.comments.open
@@ -62,7 +51,6 @@ impl Mio {
                 let Ok(next) = this.update(cx, |this, cx| {
                     if !this.full_player_open
                         || !this.auto_hide_bottom
-                        || !this.player_idle.desktop
                         || this.player_idle.manual
                         || this.player_settings_open
                         || this.comments.open

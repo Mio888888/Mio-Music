@@ -1,7 +1,20 @@
+use super::online_playlist::{ALBUM, DOWNLOAD, DURATION, INDEX, LIKED};
 use super::*;
 use gpui_kit::component::{WindowExt, notification::Notification};
 
 impl Mio {
+    fn show_search_tab(&mut self, playlists: bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.song_view.search_playlists = playlists;
+        if self.song_view.search_online {
+            if playlists {
+                self.ensure_playlist_search(cx);
+            } else if matches!(self.songs, Remote::Idle) {
+                // A search issued on the playlist tab left songs unloaded.
+                self.load_online_search(false, cx);
+            }
+        }
+    }
+
     fn load_search_more(&mut self, cx: &mut Context<Self>) {
         if self.song_view.search_online {
             self.load_online_search(true, cx);
@@ -11,7 +24,6 @@ impl Mio {
 
     pub(super) fn search_page(
         &self,
-        narrow: bool,
         width: f32,
         rem: f32,
         cx: &mut Context<Self>,
@@ -24,148 +36,86 @@ impl Mio {
             } else {
                 true
             });
+        let info = if unavailable {
+            String::new()
+        } else if self.song_view.search_playlists {
+            match &self.song_view.playlists.results {
+                Remote::Ready(cards) => self
+                    .t(if self.song_view.search_source.is_some() {
+                        "music.search.foundPlaylists"
+                    } else {
+                        "music.search.foundAggregatePlaylists"
+                    })
+                    .replace(
+                        "{count}",
+                        &if self.song_view.search_source.is_some() {
+                            self.song_view.playlists.total
+                        } else {
+                            cards.len()
+                        }
+                        .to_string(),
+                    ),
+                _ => String::new(),
+            }
+        } else {
+            if self.song_view.search_online {
+                format!("{} 首", self.online_total)
+            } else {
+                self.t("music.search.libraryLoaded")
+                    .replace("{count}", &songs.len().to_string())
+            }
+        };
+        let tabs = self.page_tabs(
+            &self.pills.search,
+            [
+                ("search-tab-songs", "music.search.tabSongs"),
+                ("search-tab-playlists", "music.search.tabPlaylists"),
+            ],
+            self.song_view.search_playlists,
+            Self::show_search_tab,
+            cx,
+        );
         let mut page = div()
             .size_full()
             .min_w_0()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .px(px(if narrow {
-                (width * 0.04).clamp(16., 24.)
-            } else {
-                20.
-            }))
-            .pt(px(if narrow {
-                (width * 0.035).clamp(14., 22.)
-            } else {
-                20.
-            }))
-            .pb(px(if narrow { 0. } else { 20. }))
-            .bg(color(mode, "--search-bg"))
+            .p(px(20.))
+            .bg(color(mode, "--search-bg"));
+        let heading = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.))
-                    .mb(px(if narrow { 6. } else { 16. }))
+                    .flex_col()
+                    .min_w_0()
+                    .gap(px(2.))
                     .child(
                         div()
-                            .flex()
-                            .min_w_0()
-                            .text_size(px(if narrow { 18. } else { 24. }))
+                            .truncate()
+                            .text_size(px(28.))
+                            .line_height(relative(1.3))
+                            .font_weight(FontWeight::BOLD)
                             .text_color(color(mode, "--search-title-color"))
-                            .when(!narrow, |el| {
-                                el.border_l(px(4.))
-                                    .border_color(color(mode, "--td-brand-color"))
-                                    .pl(px(8.))
-                            })
-                            .child(format!("{}\"", self.t("music.search.searchKeyword")))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_color(color(mode, "--search-keyword-color"))
-                                    .child(self.song_view.search_query.clone()),
-                            )
-                            .child("\""),
+                            .child(self.song_view.search_query.clone()),
                     )
                     .child(
                         div()
-                            .flex_shrink_0()
+                            .flex()
+                            .gap(px(6.))
                             .text_size(px(12.))
-                            .text_color(color(mode, "--search-info-color"))
-                            .child(if unavailable {
-                                String::new()
-                            } else if self.song_view.search_playlists {
-                                match &self.song_view.playlists.results {
-                                    Remote::Ready(cards) => self
-                                        .t(if self.song_view.search_source.is_some() {
-                                            "music.search.foundPlaylists"
-                                        } else {
-                                            "music.search.foundAggregatePlaylists"
-                                        })
-                                        .replace(
-                                            "{count}",
-                                            &if self.song_view.search_source.is_some() {
-                                                self.song_view.playlists.total
-                                            } else {
-                                                cards.len()
-                                            }
-                                            .to_string(),
-                                        ),
-                                    _ => String::new(),
-                                }
-                            } else {
-                                if self.song_view.search_online {
-                                    format!("{} 首", self.online_total)
-                                } else {
-                                    self.t("music.search.libraryLoaded")
-                                        .replace("{count}", &songs.len().to_string())
-                                }
-                            }),
+                            .line_height(px(18.))
+                            .text_color(color(mode, "--td-text-color-placeholder"))
+                            .child(self.t("music.search.searchKeyword"))
+                            .when(!info.is_empty(), |line| line.child("·").child(info)),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(if narrow { 16. } else { 20. }))
-                    .border_b_1()
-                    .border_color(color(mode, "--theme-border"))
-                    .mb(px(if narrow { 0. } else { 12. }))
-                    .children([false, true].into_iter().map(|playlists| {
-                        let selected = self.song_view.search_playlists == playlists;
-                        gpui_kit::base::Button::new(if playlists {
-                            "search-tab-playlists"
-                        } else {
-                            "search-tab-songs"
-                        })
-                        .accessibility_label(self.t(if playlists {
-                            "music.search.tabPlaylists"
-                        } else {
-                            "music.search.tabSongs"
-                        }))
-                        .aria_selected(selected)
-                        .font_weight(if selected {
-                            FontWeight::MEDIUM
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .px(px(0.))
-                        .py(px(10.))
-                        .text_size(px(if narrow { 15. } else { 14. }))
-                        .text_color(color(
-                            mode,
-                            if selected {
-                                "--td-brand-color"
-                            } else {
-                                "--theme-text-secondary"
-                            },
-                        ))
-                        .border_b(px(2.))
-                        .border_color(if selected {
-                            color(mode, "--td-brand-color")
-                        } else {
-                            transparent_black()
-                        })
-                        .child(self.t(if playlists {
-                            "music.search.tabPlaylists"
-                        } else {
-                            "music.search.tabSongs"
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.song_view.search_playlists = playlists;
-                            if this.song_view.search_online {
-                                if playlists {
-                                    this.ensure_playlist_search(cx);
-                                } else if matches!(this.songs, Remote::Idle) {
-                                    // A search issued on the playlist tab left songs unloaded.
-                                    this.load_online_search(false, cx);
-                                }
-                            }
-                            cx.notify();
-                        }))
-                    })),
-            );
+            .child(tabs);
         // "All" (aggregate) first, then one chip per source the plugin and this build both support,
         // The reference excludes Subsonic from this selector.
         let mut chips: Vec<(SharedString, String, bool, Option<String>)> = Vec::new();
@@ -189,82 +139,89 @@ impl Mio {
                 ));
             }
         }
+        let sources = div()
+            .id("search-source-filters")
+            .flex()
+            .min_w_0()
+            .w_full()
+            .flex_shrink_0()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(chips.into_iter().map(|(id, label, online, source)| {
+                let selected = self.song_view.search_online == online
+                    && self.song_view.search_source == source;
+                gpui_kit::base::Button::new(id)
+                    .aria_selected(selected)
+                    .flex_shrink_0()
+                    .accessibility_label(label.clone())
+                    .h(px(30.))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .text_size(px(13.))
+                    .min_h(px(0.))
+                    .border_1()
+                    .border_color(white().opacity(if selected { 0.62 } else { 0.14 }))
+                    .bg(white().opacity(if selected { 0.22 } else { 0.07 }))
+                    .when(selected, |chip| chip.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(color(
+                        mode,
+                        if selected {
+                            "--td-text-color-primary"
+                        } else {
+                            "--td-text-color-secondary"
+                        },
+                    ))
+                    .hover(move |chip| chip.bg(white().opacity(if selected { 0.24 } else { 0.13 })))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.song_view.search_online != online
+                            || this.song_view.search_source != source
+                        {
+                            this.song_view.search_online = online;
+                            this.song_view.search_source = source.clone();
+                            this.song_view
+                                .search_scroll
+                                .0
+                                .borrow()
+                                .base_handle
+                                .set_offset(point(px(0.), px(0.)));
+                            this.songs = Remote::Idle;
+                            this.song_revision += 1;
+                            this.song_view.search_loading_more = false;
+                            this.song_view.search_has_more = false;
+                            this.load_songs(None, cx);
+                        }
+                        cx.notify();
+                    }))
+            }));
         page = page.child(
             div()
-                .id("search-source-filters")
                 .flex()
-                .min_w_0()
-                .w_full()
+                .flex_col()
                 .flex_shrink_0()
-                .when(narrow, |row| {
-                    row.overflow_x_scroll()
-                        .overflow_y_hidden()
-                        .restrict_scroll_to_axis()
-                        .pt(px(6.))
-                        .pb(px(2.))
-                })
-                .when(!narrow, |row| row.flex_wrap())
-                .gap(px(if narrow { 6. } else { 8. }))
-                .mb(px(if narrow { 6. } else { 12. }))
-                .children(chips.into_iter().map(|(id, label, online, source)| {
-                    let selected = self.song_view.search_online == online
-                        && self.song_view.search_source == source;
-                    gpui_kit::base::Button::new(id)
-                        .aria_selected(selected)
-                        .flex_shrink_0()
-                        .accessibility_label(label.clone())
-                        .px(px(14.))
-                        .py(px(if narrow { 6. } else { 4. }))
-                        .rounded(px(16.))
-                        .text_size(px(if narrow { 12. } else { 13. }))
-                        .min_h(px(if narrow { 32. } else { 0. }))
-                        .bg(color(
-                            mode,
-                            if selected {
-                                "--td-brand-color"
-                            } else {
-                                "--theme-bg-primary"
-                            },
-                        ))
-                        .text_color(if selected {
-                            white()
-                        } else {
-                            color(mode, "--theme-text-secondary")
-                        })
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.song_view.search_online != online
-                                || this.song_view.search_source != source
-                            {
-                                this.song_view.search_online = online;
-                                this.song_view.search_source = source.clone();
-                                this.song_view
-                                    .search_scroll
-                                    .0
-                                    .borrow()
-                                    .base_handle
-                                    .set_offset(point(px(0.), px(0.)));
-                                this.songs = Remote::Idle;
-                                this.song_revision += 1;
-                                this.song_view.search_loading_more = false;
-                                this.song_view.search_has_more = false;
-                                this.load_songs(None, cx);
-                            }
-                            cx.notify();
-                        }))
-                })),
+                .gap(px(12.))
+                .mb(px(14.))
+                .px(px(18.))
+                .py(px(14.))
+                .rounded(px(24.))
+                .bg(crate::skin::glass::panel_fill(false))
+                .shadow(crate::skin::glass::panel_shadow())
+                .child(heading)
+                .child(sources),
         );
-        let mut content = div()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(px(12.))
-            .bg(color(mode, "--search-content-bg"));
+        let mut content = super::song_view::song_panel(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .overflow_hidden(),
+        );
         if !unavailable && self.song_view.search_playlists && self.song_view.search_online {
-            content = content.child(self.playlist_search_content(narrow, width, rem, mode, cx));
+            content = content.child(self.playlist_search_content(width, rem, mode, cx));
         } else if unavailable {
             let title = self.t(if self.song_view.search_playlists {
                 "music.search.playlistsUnavailable"
@@ -283,38 +240,49 @@ impl Mio {
             content = content
                 .child(self.search_message(&self.t("music.search.searchFailed"), error, mode))
                 .child(
-                    Button::new("search-retry")
-                        .label(self.t("common.retry"))
-                        .on_click(cx.listener(|this, _, _, cx| this.load_songs(None, cx))),
+                    div().flex().justify_center().pb(px(24.)).child(
+                        Button::new("search-retry")
+                            .label(self.t("common.retry"))
+                            .on_click(cx.listener(|this, _, _, cx| this.load_songs(None, cx))),
+                    ),
                 );
         } else if matches!(self.songs, Remote::Loading | Remote::Idle) {
-            content = content.child(
+            let bar = move |width: f32, height: f32| {
                 div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .p(px(4.))
-                    .children((0..10).map(|_| {
+                    .w(relative(width))
+                    .h(px(height))
+                    .rounded_full()
+                    .bg(color(mode, "--theme-bg-tertiary"))
+            };
+            content = content.child(self.online_song_columns()).child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .children((0..10).map(move |_| {
                         div()
                             .h(px(56.))
-                            .p(px(12.))
+                            .px(px(10.))
                             .flex()
-                            .flex_col()
-                            .gap(px(6.))
+                            .items_center()
+                            .child(div().w(px(INDEX)).flex_shrink_0())
                             .child(
                                 div()
-                                    .h(px(12.))
-                                    .w(relative(0.6))
-                                    .rounded(px(4.))
+                                    .ml(px(10.))
+                                    .mr(px(8.))
+                                    .size(px(40.))
+                                    .flex_shrink_0()
+                                    .rounded(px(8.))
                                     .bg(color(mode, "--theme-bg-tertiary")),
                             )
                             .child(
                                 div()
-                                    .h(px(10.))
-                                    .w(relative(0.35))
-                                    .rounded(px(4.))
-                                    .bg(color(mode, "--theme-bg-tertiary")),
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(8.))
+                                    .child(bar(0.4, 12.))
+                                    .child(bar(0.25, 10.)),
                             )
                     })),
             );
@@ -326,13 +294,13 @@ impl Mio {
             ));
         } else {
             let count = songs.len();
-            content = content.child(
+            content = content.child(self.online_song_columns()).child(
                 uniform_list(
                     "search-result-rows",
                     count,
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         range
-                            .map(|index| this.search_result_row(&songs[index], index, narrow, cx))
+                            .map(|index| this.search_result_row(&songs[index], index, cx))
                             .collect::<Vec<_>>()
                     }),
                 )
@@ -701,17 +669,37 @@ impl Mio {
         &self,
         song: &Song,
         index: usize,
-        narrow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mode = self.ui_colors();
         let song = song.clone();
         let title = song.title.clone();
-        let album_suffix = if song.album.is_empty() {
-            String::new()
-        } else {
-            format!(" - {}", song.album)
-        };
+        let playing = self
+            .player
+            .song()
+            .is_some_and(|active| active.id == song.id);
+        let group = SharedString::from(format!("search-result-group-{index}"));
+        let menu_song = song.clone();
+        let download_song = song.clone();
+        let like = self.favorite_button(
+            SharedString::from(format!("search-result-like-{index}")),
+            Some(&song),
+            true,
+            cx,
+        );
+        let download = control(
+            SharedString::from(format!("search-result-download-{index}")),
+            "Download",
+            self.t("music.songList.download"),
+            mode,
+            cx,
+        )
+        .disabled(self.online.is_none())
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.download_songs(vec![download_song.clone()], window, cx);
+        }));
+        let cell = |width: f32| div().w(px(width)).flex_shrink_0().flex().justify_center();
         let artist = self.song_artist_label(
             &song,
             SharedString::from(format!("search-result-singer-{index}")),
@@ -722,26 +710,76 @@ impl Mio {
         } else {
             format!("{}:{:02}", song.duration / 60, song.duration % 60)
         };
+        // The number gives way to a play glyph under the pointer.
+        let number = div()
+            .w(px(INDEX))
+            .h(px(32.))
+            .flex_shrink_0()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(13.))
+            .text_color(color(mode, "--td-text-color-placeholder"))
+            .when(!playing, |cell| {
+                cell.child(
+                    div()
+                        .group_hover(group.clone(), |number| number.opacity(0.))
+                        .child(format!("{:02}", index + 1)),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(color(mode, "--td-brand-color"))
+                    .when(!playing, |play| play.opacity(0.))
+                    .group_hover(group.clone(), |play| play.opacity(1.))
+                    .child(glyph("bofang").text_size(px(16.))),
+            );
         gpui_kit::base::Button::new(SharedString::from(format!("search-result-{index}")))
             .accessibility_label(self.online_song_accessibility_label(&song))
             .w_full()
             .h(px(56.))
-            .px(px(if narrow { 10. } else { 12. }))
-            .py(px(if narrow { 8. } else { 10. }))
-            .rounded(px(6.))
+            .group(group.clone())
+            .px(px(10.))
+            .rounded(px(14.))
+            .border_1()
+            .border_color(if playing {
+                white().opacity(0.48)
+            } else {
+                transparent_black()
+            })
+            .bg(if playing {
+                color(mode, "--song-list-item-playing")
+            } else {
+                transparent_black()
+            })
             .flex()
             .items_center()
+            .text_left()
             .min_w_0()
-            .hover(move |el| el.bg(color(mode, "--theme-hover-bg")))
+            .hover(move |el| {
+                el.bg(color(
+                    mode,
+                    if playing {
+                        "--song-list-item-playing"
+                    } else {
+                        "--theme-hover-bg"
+                    },
+                ))
+            })
+            .child(number)
             .child(
                 div()
-                    .w(px(if narrow { 26. } else { 32. }))
                     .flex_shrink_0()
-                    .text_size(px(12.))
-                    .text_color(color(mode, "--theme-text-secondary"))
-                    .child((index + 1).to_string()),
+                    .pl(px(10.))
+                    .child(self.song_row_thumbnail(&song)),
             )
-            .child(self.song_row_thumbnail(&song))
             .child(
                 div()
                     .flex_1()
@@ -752,7 +790,8 @@ impl Mio {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(if narrow { 15. } else { 14. }))
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(color(mode, "--theme-text-primary"))
                             .child(title),
                     )
@@ -766,17 +805,36 @@ impl Mio {
                             .items_center()
                             .gap(px(4.))
                             .child(self.online_song_badges(&song))
-                            .child(artist)
-                            .child(div().min_w_0().truncate().child(album_suffix)),
+                            .child(artist),
                     ),
             )
             .child(
                 div()
-                    .ml(px(12.))
+                    .w(self.album_column(ALBUM))
                     .flex_shrink_0()
+                    .px(px(10.))
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(color(mode, "--song-list-album-color"))
+                    .child(song.album.clone()),
+            )
+            .child(cell(LIKED).child(like))
+            .child(cell(DOWNLOAD).child(download))
+            .child(
+                div()
+                    .w(px(DURATION))
+                    .flex_shrink_0()
+                    .text_center()
                     .text_size(px(12.))
                     .text_color(color(mode, "--theme-text-secondary"))
                     .child(duration),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.song_context_actions(menu_song.clone(), event.position, window, cx);
+                }),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(quality) = this.song_view.search_qualities.get(&song.id) {

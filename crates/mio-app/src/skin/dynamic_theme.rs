@@ -36,12 +36,4 @@ impl SongColors {
             .into()
         })
     }
-    pub fn mobile_background(self) -> Background {
-        linear_gradient(
-            180.,
-            linear_color_stop(self.color("--td-bg-color-secondarycontainer").unwrap(), 0.),
-            linear_color_stop(self.color("--td-bg-color-page").unwrap(), 1.),
-        )
-        .color_space(ColorSpace::Srgb)
-    }
 }

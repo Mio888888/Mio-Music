@@ -20,7 +20,7 @@ impl Mio {
         cx.notify();
     }
 
-    pub(super) fn tag_settings(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn tag_settings(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let mode = self.ui_colors();
         let options = self.song_view.downloads.tags.clone();
         let description = |text: String| {
@@ -56,12 +56,11 @@ impl Mio {
         self.setting_group(
             "storage-tags",
             Some(self.t("settings.storage.tagWriteSettings")),
-            narrow,
         )
-        .gap(px(12.))
+        .gap(px(8.))
         .child(
             div()
-                .mb(px(4.))
+                .mb(px(2.))
                 .text_size(px(13.))
                 .text_color(color(mode, "--td-text-color-secondary"))
                 .child(self.t("settings.storage.tagWriteDesc")),

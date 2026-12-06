@@ -348,7 +348,7 @@ impl Mio {
         .detach();
     }
 
-    pub(super) fn dlna_group(&mut self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn dlna_group(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         if !self.dlna_ui.searched {
             self.dlna_ui.searched = true;
             self.dlna_search(cx);
@@ -360,7 +360,8 @@ impl Mio {
         let mut list = div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(2.))
+            .line_height(relative(1.35))
             .max_h(px(200.))
             .overflow_y_hidden();
         for device in &self.dlna_ui.devices {
@@ -440,13 +441,13 @@ impl Mio {
                     .child(error.clone()),
             );
         }
-        self.setting_group("playback-dlna", None, narrow)
+        self.setting_group("playback-dlna", None)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .mb(px(12.))
+                    .mb(px(4.))
                     .child(
                         div()
                             .text_size(px(14.))
@@ -463,7 +464,6 @@ impl Mio {
                     ),
             )
             .child(list)
-            .into_any_element()
     }
 
     /// Starts the quarter-second follow loop (once, real application only).
