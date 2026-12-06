@@ -15,6 +15,7 @@
 - `gpui-fast-apple/src/metal_renderer.rs`、`gpui_apple.rs`、`shaders.metal`：分批接入、模块及着色器；backdrop 窗口在获取 drawable 前开启读取能力，其他窗口沿用原配置。含 backdrop 的帧不走 `fast/paths.rs` 的路径分组编码，使用渲染器自己的批循环（需要在批之间结束并重开编码器）；图层贴图栅格化不处理 backdrop。
 - `gpui-fast-apple/Cargo.toml`：启用现有 metal 0.33 的 `mps` feature，没有添加新依赖版本。
 - `gpui-component/src/dialog/dialog.rs`：对话框可选遮罩/底板滤镜、遮罩底色、底部定位及原生关闭按钮样式；显式阴影配置参与原有动画。底板与滤镜共用透明度、可见性及裁剪，默认参数保留原版 Kit 路径。焦点陷阱、取消/关闭/OK 回调和 Base 事件分发未替换。底部定位保持静态，滤镜渐入仍待校准。
+- `gpui-component/src/button/button.rs`：默认圆角为胶囊形；小号按钮 28px 高、加大左右内边距；实心主按钮的描边取自身填充色（可为半透明）。
 - `gpui-component/src/sizing.rs`：`input_h` 的中号为固定 32px（原为 `h_8`，随响应式 rem 变成 33.5px），与 TDesign 输入框一致。
 - `gpui-component/src/select.rs`、`searchable_list.rs`、`searchable_list/item.rs`、`searchable_list/adapter.rs`：`DropdownStyle` 与 `Select::menu_style`，可覆盖下拉面板、选项行、间距和选中装饰；自定义尾部图标保留调用方尺寸和颜色，默认 Caret 路径沿用原配置。
 - `gpui-component/src/list/list.rs`、`lib.rs`：列表在无选中项时按“上”键选第一项（`select_first_on_initial_up`）；`lib.rs` 的 `init` 追加 `select::init`。

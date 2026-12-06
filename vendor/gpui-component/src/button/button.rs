@@ -645,7 +645,8 @@ impl RenderOnce for Button {
 
         let rounding = match self.rounded {
             ButtonRounded::Small => cx.theme().radius * 0.5,
-            ButtonRounded::Medium => cx.theme().radius,
+            // The default is a pill (clamped to half the height by the renderer).
+            ButtonRounded::Medium => gpui::px(9999.),
             ButtonRounded::Large => cx.theme().radius * 2.0,
             ButtonRounded::Size(px) => px,
             ButtonRounded::None => Pixels::ZERO,
@@ -681,12 +682,12 @@ impl RenderOnce for Button {
                         Size::Size(size) => this.px(size * 0.2),
                         Size::XSmall => this.h_5().px_1().when(self.compact, |this| this.min_w_5()),
                         Size::Small => this
-                            .h_6()
-                            .px_2()
-                            .when(self.compact, |this| this.min_w_6().px_1p5()),
+                            .h_7()
+                            .px_3()
+                            .when(self.compact, |this| this.min_w_7().px_1p5()),
                         Size::Medium => this
                             .h_8()
-                            .px_2p5()
+                            .px_3p5()
                             .when(self.compact, |this| this.min_w_8().px_2()),
                         Size::Large => this
                             .h_8()
@@ -1060,6 +1061,8 @@ impl ButtonVariant {
         match self {
             Self::Default => cx.theme().input,
             Self::Secondary => cx.theme().border,
+            // A filled primary button is rimmed by its own fill, which may be translucent.
+            Self::Primary if !outline => cx.theme().button_primary,
             Self::Primary => cx.theme().primary,
             Self::Danger => {
                 if outline {
