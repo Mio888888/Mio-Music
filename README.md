@@ -69,7 +69,7 @@ Features also depend on server versions and account permissions. Scripts, config
 
 | Plugin type | What it does | How it is supported |
 |---|---|---|
-| **Music-list plugin** | Supplies search, playlists, albums and discovery, and may resolve its own playback and download URLs | In addition to the built-in plugins, compatible scripts can be installed from a local file or URL; multiple plugins can be enabled together |
+| **Music-list plugin** | Supplies search, playlists, albums and discovery, and may resolve its own playback and download URLs | In addition to the built-in plugins, compatible scripts can be installed from plugin sources or imported from a local file; multiple plugins can be enabled together |
 | **Source plugin** | Resolves a playback URL from track information; does not supply search or playlists | Supports LanYin scripts; LuoXue / LX scripts are converted on installation. Explicitly select the plugin to use |
 
 Plugins run in a resource-limited QuickJS sandbox. To write your own connector, see the [plugin developer guide](https://mio888888.github.io/Mio-Music/docs/plugins/).
@@ -79,11 +79,11 @@ Plugins run in a resource-limited QuickJS sandbox. To write your own connector, 
 > **Unofficial.** The plugins below are developed and maintained by an independent third party, not by the Mio Music project. They are listed for reference only. Mio Music is not affiliated with their author or repository, and does not bundle, host, review or endorse the scripts, nor guarantee that they are available, correct, secure or lawful in your region. Read the code before installing and use them at your own risk.
 
 - **Source:** [niamadoutraore89/mio-music-plugins](https://gitea.com/niamadoutraore89/mio-music-plugins) (AGPL-3.0-only). 
-- **Install:** open **Settings → Plugins → Music list plugins → Install list plugin**, paste the URL from the table and confirm. The URLs always point to the latest version on that repository's `main` branch; to install offline, download the file and choose it as a local file.
+- **Install:** open **Plugin management → Music list plugins → Sources**. The repository is a built-in source; choose "Install" on the plugin you want. When the repository publishes a newer version, "Update" appears in the same place. The URLs in the table are the addresses of the scripts.
 - **Limits:** these plugins only provide listing and search. They do not return playback or download URLs, so the tracks they list need a source plugin that supports the same source.
 - **Song recognition:** the app has no recognition service of its own. The recognition entry appears only while an enabled plugin declares the `recognize` capability (list plugin 6 does); without one it is hidden.
 
-| Plugin | ID | Capabilities | Install URL |
+| Plugin | ID | Capabilities | Script URL |
 |---|---|---|---|
 | List plugin 1 | `bd` | Playlist detail and covers (search currently returns an empty page) | `https://gitea.com/niamadoutraore89/mio-music-plugins/raw/branch/main/bd.list.js` |
 | List plugin 2 | `kg` | Search, playlists, albums, discovery, charts, artists, lyrics, comments, covers | `https://gitea.com/niamadoutraore89/mio-music-plugins/raw/branch/main/kg.list.js` |
