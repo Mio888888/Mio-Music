@@ -15,9 +15,38 @@ const INK: u32 = 0x232a31;
 /// The green of a switch that is on, and of success states.
 pub const GREEN: u32 = 0x2ce075;
 
-/// The track of a switch that is on.
+/// The colours offered for switches that are on: id, hex. The first is the default.
+pub const THEME_COLORS: [(&str, u32); 8] = [
+    ("green", GREEN),
+    ("blue", 0x4da3ff),
+    ("cyan", 0x2fd5d0),
+    ("purple", 0xa78bfa),
+    ("pink", 0xff7aa8),
+    ("orange", 0xffa94d),
+    ("yellow", 0xf2d049),
+    ("white", 0xe9eef4),
+];
+
+thread_local! {
+    static THEME_COLOR: std::cell::Cell<u32> = const { std::cell::Cell::new(GREEN) };
+}
+
+/// The colour of a theme id; an unknown one is the default.
+pub fn theme_color_hex(id: &str) -> u32 {
+    THEME_COLORS
+        .iter()
+        .find(|(name, _)| *name == id)
+        .map_or(GREEN, |(_, hex)| *hex)
+}
+
+/// Sets the theme colour views read through [`switch_on`], once per frame.
+pub fn set_theme_color(hex: u32) {
+    THEME_COLOR.with(|color| color.set(hex));
+}
+
+/// The track of a switch that is on: the theme colour.
 pub fn switch_on() -> Hsla {
-    solid(GREEN)
+    solid(THEME_COLOR.with(std::cell::Cell::get))
 }
 
 fn white_at(alpha: f32) -> Hsla {

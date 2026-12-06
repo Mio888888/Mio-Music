@@ -122,6 +122,11 @@ pub struct Mio {
     search: Entity<InputState>,
     mode: Mode,
     english: bool,
+    /// The static theme colour: a preset id (`skin::glass::THEME_COLORS`), `custom`, or empty
+    /// for none. It excludes the cover-colour dynamic theme, and the other way round.
+    theme_color: String,
+    /// The colour saved from a cover, which `custom` stands for.
+    theme_custom: Option<u32>,
     background_config: crate::background_config::BackgroundConfig,
     background_controls: background_settings::Controls,
     background_warning: Option<Instant>,
@@ -391,6 +396,11 @@ impl Mio {
         this
     }
     fn new_in(store: Option<Storage>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let saved_theme = store
+            .as_ref()
+            .and_then(|store| store.load::<ThemeColor>(THEME_COLOR_FILE).ok().flatten())
+            .unwrap_or_default();
+        let (theme_color, theme_custom) = (saved_theme.id, saved_theme.custom);
         // List plugins register their sources first: stored songs, downloads and sessions of a
         // plugin's source are only recognised once its provider exists.
         if let Some(store) = &store {
@@ -690,6 +700,8 @@ impl Mio {
             desktop_lyric: None,
             desktop_lyric_opening: false,
             desktop_lyric_locked: false,
+            theme_color,
+            theme_custom,
             close_to_tray: preferences.close_to_tray,
             close_behavior_configured: preferences.close_behavior_configured,
             close_remember: true,
@@ -1361,6 +1373,70 @@ impl Mio {
             language: Some(self.language.clone()),
             app: self.app_settings.clone(),
         }
+    }
+    /// The static theme colour in force: none while the cover-colour theme is on.
+    fn static_theme_hex(&self) -> Option<u32> {
+        if self.app_settings.cover_dynamic_theme {
+            return None;
+        }
+        match self.theme_color.as_str() {
+            "" => None,
+            "custom" => self.theme_custom,
+            id => Some(crate::skin::glass::theme_color_hex(id)),
+        }
+    }
+    /// The colour the glass of every page is tinted with: the cover's, or the theme colour.
+    fn accent_base(&self) -> Option<[u8; 3]> {
+        if self.app_settings.cover_dynamic_theme {
+            self.ui_colors().song.map(|song| song.base)
+        } else {
+            self.static_theme_hex()
+                .map(|hex| [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8])
+        }
+    }
+    fn save_theme_color(&self) {
+        if let Some(store) = &self.store
+            && store
+                .save(
+                    THEME_COLOR_FILE,
+                    &ThemeColor {
+                        id: self.theme_color.clone(),
+                        custom: self.theme_custom,
+                    },
+                )
+                .is_err()
+        {
+            eprintln!("Unable to save the theme colour");
+        }
+    }
+    /// Picks a static theme colour, which turns the cover-colour theme off.
+    pub(super) fn set_theme_color(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.theme_color = id.to_owned();
+        self.app_settings.cover_dynamic_theme = false;
+        self.save_theme_color();
+        self.apply_theme(cx);
+        self.save_preferences();
+        cx.notify();
+    }
+    /// Turns the cover-colour theme on or off; on, it replaces the static theme colour.
+    pub(super) fn set_cover_dynamic_theme(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.app_settings.cover_dynamic_theme = enabled;
+        if enabled && !self.theme_color.is_empty() {
+            self.theme_color.clear();
+            self.save_theme_color();
+        }
+        self.apply_theme(cx);
+        self.save_preferences();
+        cx.notify();
+    }
+    /// Keeps the colour of the cover that is on as the theme colour, and switches to it.
+    pub(super) fn save_cover_as_theme_color(&mut self, cx: &mut Context<Self>) {
+        let Some(song) = self.ui_colors().song else {
+            return;
+        };
+        let [r, g, b] = song.base.map(u32::from);
+        self.theme_custom = Some(r << 16 | g << 8 | b);
+        self.set_theme_color("custom", cx);
     }
     fn save_preferences(&self) {
         // Playback reads the quality choice from here; every change to it ends in a save.
@@ -2361,8 +2437,11 @@ impl Render for Mio {
     #[allow(refining_impl_trait)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // Every view of this frame, whichever page it belongs to, tints its glass with the cover.
-        crate::skin::glass::set_accent(self.ui_colors().song.map(|song| song.base));
+        crate::skin::glass::set_accent(self.accent_base());
         crate::platform::sync_corner(window);
+        crate::skin::glass::set_theme_color(
+            self.static_theme_hex().unwrap_or(crate::skin::glass::GREEN),
+        );
         let cover_view_key = (
             self.navigation.current(),
             window.viewport_size(),
@@ -2429,7 +2508,7 @@ impl Render for Mio {
         self.update_background(window, cx);
         window.set_rem_size(px(mio_tokens::rem_size(f32::from(size.width))));
         // Settings have their own layout.
-        let accent = self.ui_colors().song.map(|song| song.base);
+        let accent = self.accent_base();
         let (mode, playing) = (self.mode, self.player.status == Status::Playing);
         let covered = self.full_player_open && self.player_motion.visibility >= 1.;
         self.atmosphere.update(cx, |atmosphere, cx| {
@@ -2922,4 +3001,14 @@ mod tests {
         })
         .unwrap();
     }
+}
+
+const THEME_COLOR_FILE: &str = "theme-color.json";
+
+/// The saved theme colour of the desktop app.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct ThemeColor {
+    id: String,
+    #[serde(default)]
+    custom: Option<u32>,
 }

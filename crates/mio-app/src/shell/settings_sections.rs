@@ -513,16 +513,48 @@ impl Mio {
                     .w_full(),
             )
             .into_any_element();
-        let cover_theme = Switch::new("cover-dynamic-theme")
+        let cover_switch = Switch::new("cover-dynamic-theme")
             .color(crate::skin::glass::switch_on())
             .accessibility_label(self.t("settings.appearance.coverDynamicTheme"))
             .checked(self.app_settings.cover_dynamic_theme)
             .on_click(cx.listener(|this, enabled: &bool, _, cx| {
-                this.app_settings.cover_dynamic_theme = *enabled;
-                this.apply_theme(cx);
-                this.save_preferences();
-                cx.notify();
-            }))
+                this.set_cover_dynamic_theme(*enabled, cx)
+            }));
+        // While the cover's colours are on, they can be kept as the theme colour.
+        let keep_cover = self.app_settings.cover_dynamic_theme && self.ui_colors().song.is_some();
+        let cover_theme = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(10.))
+            .child(cover_switch)
+            .when(keep_cover, |row| {
+                let label = if self.english {
+                    "Keep as theme colour"
+                } else {
+                    "保存为主题色"
+                };
+                row.child(
+                    div()
+                        .id("cover-theme-keep")
+                        .h(px(26.))
+                        .px(px(12.))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(white().opacity(0.9))
+                        .bg(crate::skin::glass::glass_at(0.14))
+                        .border_1()
+                        .border_color(crate::skin::glass::glass_at(0.3))
+                        .hover(|style| style.bg(crate::skin::glass::glass_at(0.26)))
+                        .active(|style| style.opacity(0.88))
+                        .child(label)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_cover_as_theme_color(cx))),
+                )
+            })
             .into_any_element();
         let close_behavior = self.close_behavior_control(cx);
         let basic = self.setting_card("appearance-card", self.t("settings.appearance.title"));
@@ -635,6 +667,93 @@ impl Mio {
             )
         }
         .test_support();
+        // The colour of switches that are on.
+        let basic = {
+            let english = self.english;
+            let tr = move |zh: &'static str, en: &'static str| if english { en } else { zh };
+            let current = self.theme_color.clone();
+            let names = [
+                tr("绿", "Green"),
+                tr("蓝", "Blue"),
+                tr("青", "Cyan"),
+                tr("紫", "Purple"),
+                tr("粉", "Pink"),
+                tr("橙", "Orange"),
+                tr("黄", "Yellow"),
+                tr("白", "White"),
+            ];
+            let mut colours: Vec<(&'static str, u32, &'static str)> =
+                crate::skin::glass::THEME_COLORS
+                    .into_iter()
+                    .zip(names)
+                    .map(|((id, hex), name)| (id, hex, name))
+                    .collect();
+            // The colour kept from a cover.
+            if let Some(hex) = self.theme_custom {
+                colours.push(("custom", hex, tr("来自封面", "From a cover")));
+            }
+            let swatches = colours.into_iter().map(|(id, hex, name)| {
+                let selected = current == id;
+                div()
+                    .id(SharedString::from(format!("theme-color-{id}")))
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(rgb(hex))
+                    .border_2()
+                    .border_color(if selected {
+                        white().opacity(0.95)
+                    } else {
+                        white().opacity(0.22)
+                    })
+                    .when(selected, |swatch| {
+                        swatch.child(icon("TD-Check").size(px(14.)).text_color(rgb(0x232a31)))
+                    })
+                    .hover(|swatch| swatch.border_color(white().opacity(0.7)))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_theme_color(id, cx)))
+            });
+            basic.child(
+                    div()
+                        .id("appearance-theme-color")
+                        .mx(px(18.))
+                        .py(px(12.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(16.))
+                        .border_t_1()
+                        .border_color(color(mode, "--td-border-level-1-color"))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .line_height(px(20.))
+                                        .text_color(color(mode, "--td-text-color-primary"))
+                                        .child(tr("主题色", "Theme colour")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .line_height(px(18.))
+                                        .text_color(color(mode, "--td-text-color-secondary"))
+                                        .child(tr(
+                                            "固定的主题色，作用于所有页面，与封面取色动态主题互斥",
+                                            "A fixed colour for every page; it excludes the cover-colour theme",
+                                        )),
+                                ),
+                        )
+                        .child(div().flex().items_center().gap(px(10.)).children(swatches)),
+                )
+        };
         let rate = self.app_settings.lyric_font_rate;
         let weight = self.app_settings.lyric_font_weight;
         let family = self.app_settings.lyric_font_family.clone();

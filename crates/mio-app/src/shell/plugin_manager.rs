@@ -1477,8 +1477,16 @@ pub(super) fn card_grid(cards: Vec<Stateful<Div>>, columns: usize) -> Div {
         for _ in 0..columns {
             row = match cards.next() {
                 Some(card) => row.child(card),
-                // Keeps the last row's cards as wide as the others.
-                None => row.child(div().flex_1().min_w_0()),
+                // Keeps the last row's cards as wide as the others. A card's padding and border
+                // count towards its base size, so the filler carries the same box.
+                None => row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .p(px(16.))
+                        .border_1()
+                        .border_color(transparent_black()),
+                ),
             };
         }
         grid = grid.child(row);
