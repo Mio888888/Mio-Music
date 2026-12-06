@@ -1731,6 +1731,13 @@ fn run(
 /// Cover image of a song for tagging: http(s) only, small, quick.
 fn fetch_cover(url: &str, cancel: &AtomicBool) -> Option<Vec<u8>> {
     const MAX: u64 = 8 * 1024 * 1024;
+    let url = url.trim();
+    // A source may give its picture without a scheme.
+    let url = &if url.starts_with("//") {
+        format!("https:{url}")
+    } else {
+        url.to_owned()
+    };
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return None;
     }
@@ -1774,31 +1781,47 @@ fn write_tags(
         return Err("下载标签写入已中断".into());
     }
     let cover = if options.wants_cover() {
-        let url = if item.img.is_empty() {
-            mio_music_sdk::get_cover(item).unwrap_or_default()
-        } else {
-            item.img.clone()
-        };
-        fetch_cover(&url, cancel)
+        // The song's own picture first; some sources only give theirs through the cover lookup,
+        // and a picture that will not load is not the end of it.
+        let own = item.img.trim().to_owned();
+        let mut found = (!own.is_empty())
+            .then(|| fetch_cover(&own, cancel))
+            .flatten();
+        if found.is_none() && !cancel.load(Ordering::Relaxed) {
+            found = mio_music_sdk::get_cover(item)
+                .ok()
+                .filter(|url| url.trim() != own)
+                .and_then(|url| fetch_cover(&url, cancel));
+        }
+        found
     } else {
         None
     };
-    // Lyrics: the song's own `lrc` if it has one, else its source's lyric API. Only the
-    // line-level text is written; word-timed forms differ per source and no player reads them
-    // from a tag.
+    // Lyrics: with "word by word" chosen, the word-timed lyrics a player shows online, as TTML
+    // (what the local player reads back). Otherwise, or when the song has none, the song's own
+    // `lrc` if it has one, else its source's lyric API, as line-level text.
     if cancel.load(Ordering::Relaxed) {
         return Err("下载标签写入已中断".into());
     }
-    let lyrics = if options.lyrics || options.download_lyrics {
-        item.lrc
-            .clone()
-            .filter(|l| !l.trim().is_empty())
-            .or_else(|| {
-                mio_music_sdk::get_lyric(item)
-                    .ok()
-                    .filter(|l| !l.is_empty())
-                    .map(|l| l.lyric)
-            })
+    let wants_lyrics = options.lyrics || options.download_lyrics;
+    let word_timed = if wants_lyrics && options.lyric_format == "word-by-word" {
+        word_timed_ttml(item)
+    } else {
+        None
+    };
+    let ttml = word_timed.is_some();
+    let lyrics = if wants_lyrics {
+        word_timed.or_else(|| {
+            item.lrc
+                .clone()
+                .filter(|l| !l.trim().is_empty())
+                .or_else(|| {
+                    mio_music_sdk::get_lyric(item)
+                        .ok()
+                        .filter(|l| !l.is_empty())
+                        .map(|l| l.lyric)
+                })
+        })
     } else {
         None
     };
@@ -1812,6 +1835,19 @@ fn write_tags(
         &item.album_name,
         &options,
         cover.as_deref(),
-        lyrics.as_deref(),
+        lyrics
+            .as_deref()
+            .map(|text| crate::tags::Lyrics { text, ttml }),
     )
+}
+
+/// The song's word-timed lyrics as TTML, when its source has them.
+fn word_timed_ttml(item: &MusicItem) -> Option<String> {
+    let lines = match mio_music_sdk::find_lyric(item).ok()? {
+        mio_music_sdk::FoundLyric::Ttml(lines) => lines,
+        mio_music_sdk::FoundLyric::Source(lyric) => {
+            crate::lyrics::to_timed(&crate::lyrics::from_online(&lyric)?)?
+        }
+    };
+    Some(mio_music_sdk::write_ttml(&lines))
 }

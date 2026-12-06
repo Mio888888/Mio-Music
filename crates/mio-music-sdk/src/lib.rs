@@ -20,7 +20,10 @@ pub use discovery::{
 };
 pub use lyric::{
     Lyric, decode_payload as decode_lyric_payload, get as get_lyric,
-    ttml::{Found as FoundLyric, TimedLine, TimedWord, find as find_lyric, parse as parse_ttml},
+    ttml::{
+        Found as FoundLyric, TimedLine, TimedWord, find as find_lyric, parse as parse_ttml,
+        write as write_ttml,
+    },
 };
 pub use provider::{
     Capabilities, MusicListProvider, Origin, Recognized, capabilities, is_custom_source_id,

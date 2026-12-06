@@ -55,6 +55,27 @@ fn default_tag_type(path: &Path) -> TagType {
     }
 }
 
+/// A picture players can show from a tag: PNG and JPEG as they are, anything else (WebP is
+/// what many sources serve) as JPEG.
+fn playable(data: &[u8]) -> Vec<u8> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") || data.starts_with(&[0xff, 0xd8, 0xff]) {
+        return data.to_vec();
+    }
+    image::load_from_memory(data)
+        .ok()
+        .and_then(|image| {
+            let mut out = Vec::new();
+            image::DynamicImage::ImageRgb8(image.to_rgb8())
+                .write_to(
+                    &mut std::io::Cursor::new(&mut out),
+                    image::ImageFormat::Jpeg,
+                )
+                .ok()?;
+            Some(out)
+        })
+        .unwrap_or_else(|| data.to_vec())
+}
+
 fn mime_of(data: &[u8]) -> MimeType {
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         MimeType::Png
@@ -71,6 +92,13 @@ fn empty(value: Option<impl AsRef<str>>) -> bool {
     value.map(|v| v.as_ref().trim().is_empty()).unwrap_or(true)
 }
 
+/// Lyrics text to keep, and whether it is TTML (word by word) rather than LRC.
+#[derive(Clone, Copy)]
+pub struct Lyrics<'a> {
+    pub text: &'a str,
+    pub ttml: bool,
+}
+
 /// Writes title/artist/album, cover and lyrics into `path` according to `options`.
 /// `lyrics` is plain text (usually LRC) when the song has any.
 pub fn write_download_tags(
@@ -80,7 +108,7 @@ pub fn write_download_tags(
     album: &str,
     options: &TagOptions,
     cover: Option<&[u8]>,
-    lyrics: Option<&str>,
+    lyrics: Option<Lyrics<'_>>,
 ) -> Result<(), String> {
     // The extension decides first, as in the original. Some services serve MP4 audio under an `.aac`
     // name, which that reads as raw ADTS and rejects; the content tells the real format.
@@ -111,15 +139,17 @@ pub fn write_download_tags(
     }
     if options.cover && tag.pictures().is_empty() {
         if let Some(data) = cover.filter(|d| !d.is_empty()) {
+            let data = playable(data);
             tag.push_picture(Picture::new_unchecked(
                 PictureType::CoverFront,
-                Some(mime_of(data)),
+                Some(mime_of(&data)),
                 None,
-                data.to_vec(),
+                data,
             ));
         }
     }
-    let lyrics = lyrics.map(str::trim).filter(|l| !l.is_empty());
+    let ttml = lyrics.is_some_and(|l| l.ttml);
+    let lyrics = lyrics.map(|l| l.text.trim()).filter(|l| !l.is_empty());
     if options.lyrics && empty(tag.get_string(&ItemKey::Lyrics)) {
         if let Some(lrc) = lyrics {
             tag.push(TagItem::new(
@@ -133,7 +163,7 @@ pub fn write_download_tags(
 
     if options.download_lyrics {
         if let Some(lrc) = lyrics {
-            let sidecar = path.with_extension("lrc");
+            let sidecar = path.with_extension(if ttml { "ttml" } else { "lrc" });
             if !sidecar.exists() {
                 std::fs::write(&sidecar, lrc).map_err(|e| format!("保存歌词文件失败: {e}"))?;
             }

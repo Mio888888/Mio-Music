@@ -658,3 +658,118 @@ pub fn find(item: &MusicItem) -> Result<Found, String> {
     }
     super::decode_payload(&payload, &item.source).map(Found::Source)
 }
+
+// ─── writing ───────────────────────────────────────────────
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c if c.is_control() && c != '\n' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn clock(ms: u64) -> String {
+    format!("{}.{:03}s", ms / 1000, ms % 1000)
+}
+
+fn timed_spans(line: &TimedLine) -> String {
+    let mut out = String::new();
+    if line.words.iter().all(|w| w.text.trim().is_empty()) {
+        return out;
+    }
+    for word in line.words.iter().filter(|w| !w.text.trim().is_empty()) {
+        out.push_str(&format!(
+            "<span begin=\"{}\" end=\"{}\">{}</span>",
+            clock(word.start),
+            clock(word.end.max(word.start)),
+            escape(&word.text)
+        ));
+    }
+    out
+}
+
+/// The line's text, timed words first and its translation and line-level romanization after.
+fn line_body(line: &TimedLine, word_romanization: bool) -> String {
+    let mut out = timed_spans(line);
+    if out.is_empty() {
+        let text: String = line.words.iter().map(|w| w.text.as_str()).collect();
+        out.push_str(&escape(text.trim()));
+    }
+    if !line.translation.trim().is_empty() {
+        out.push_str(&format!(
+            "<span ttm:role=\"x-translation\" xml:lang=\"und\">{}</span>",
+            escape(line.translation.trim())
+        ));
+    }
+    if !word_romanization && !line.romanization.trim().is_empty() {
+        out.push_str(&format!(
+            "<span ttm:role=\"x-roman\">{}</span>",
+            escape(line.romanization.trim())
+        ));
+    }
+    out
+}
+
+/// Writes lines as the TTML `parse` reads back: timed words, background vocals nested in the
+/// line they follow, translations, romanizations (per word when the words have them) and the
+/// two voices of a duet.
+pub fn write(lines: &[TimedLine]) -> String {
+    let mut body = String::new();
+    let mut romanization = String::new();
+    let mut index = 0usize;
+    let mut cursor = 0usize;
+    while cursor < lines.len() {
+        let line = &lines[cursor];
+        cursor += 1;
+        index += 1;
+        let key = format!("L{index}");
+        let per_word = line.words.iter().any(|w| !w.romanization.trim().is_empty());
+        let mut inner = line_body(line, per_word);
+        while cursor < lines.len() && lines[cursor].background {
+            let bg = &lines[cursor];
+            cursor += 1;
+            inner.push_str(&format!(
+                "<span ttm:role=\"x-bg\">{}</span>",
+                line_body(bg, false)
+            ));
+        }
+        if per_word {
+            romanization.push_str(&format!("<text for=\"{key}\">"));
+            for word in &line.words {
+                if !word.romanization.trim().is_empty() {
+                    romanization.push_str(&format!(
+                        "<span begin=\"{}\" end=\"{}\">{}</span>",
+                        clock(word.start),
+                        clock(word.end.max(word.start)),
+                        escape(word.romanization.trim())
+                    ));
+                }
+            }
+            romanization.push_str("</text>");
+        }
+        body.push_str(&format!(
+            "<p begin=\"{}\" end=\"{}\" itunes:key=\"{key}\" ttm:agent=\"{}\">{inner}</p>",
+            clock(line.start),
+            clock(line.end.max(line.start)),
+            if line.duet { "v2" } else { "v1" },
+        ));
+    }
+    let sidecar = if romanization.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<iTunesMetadata xmlns=\"{NS_ITUNES}\"><transliterations><transliteration>{romanization}</transliteration></transliterations></iTunesMetadata>"
+        )
+    };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"{NS_TTM}\" xmlns:itunes=\"{NS_ITUNES}\"><head><metadata><ttm:agent type=\"person\" xml:id=\"v1\"/><ttm:agent type=\"other\" xml:id=\"v2\"/>{sidecar}</metadata></head><body><div>{body}</div></body></tt>"
+    )
+}

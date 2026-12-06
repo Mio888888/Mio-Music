@@ -1020,6 +1020,13 @@ pub fn lyrics(path: &Path) -> Result<Option<crate::lyrics::Lyrics>, String> {
     if text.len() > 1024 * 1024 {
         return Err("本地歌词超过 1MiB".into());
     }
+    // A download kept word by word has its TTML in the tag.
+    if text.trim_start().starts_with('<')
+        && let Ok(lines) = mio_music_sdk::parse_ttml(&text)
+        && let Some(lyrics) = crate::lyrics::from_ttml(lines)
+    {
+        return Ok(Some(lyrics));
+    }
     Ok(crate::lyrics::from_online(&mio_music_sdk::Lyric {
         lyric: text,
         source: "local".into(),

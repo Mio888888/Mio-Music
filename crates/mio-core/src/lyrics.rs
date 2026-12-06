@@ -524,6 +524,40 @@ fn word_timed(lyric: &Lyric) -> Option<Lyrics> {
     build_word_lines(raw, &lyric.tlyric, &lyric.rlyric)
 }
 
+/// The word-timed lines of `lyrics` as TTML lines, for keeping them in a file. `None` for
+/// line-level lyrics.
+pub fn to_timed(lyrics: &Lyrics) -> Option<Vec<mio_music_sdk::TimedLine>> {
+    if !lyrics.word_timed {
+        return None;
+    }
+    let lines: Vec<_> = lyrics
+        .lines
+        .iter()
+        .filter_map(|line| {
+            let start = line.start?;
+            Some(mio_music_sdk::TimedLine {
+                start,
+                end: line.end.unwrap_or(start),
+                words: line
+                    .words
+                    .iter()
+                    .map(|w| mio_music_sdk::TimedWord {
+                        start: w.start,
+                        end: w.end,
+                        text: w.text.clone(),
+                        romanization: w.romanization.clone(),
+                    })
+                    .collect(),
+                translation: line.translation.clone().unwrap_or_default(),
+                romanization: line.romanization.clone().unwrap_or_default(),
+                background: line.background,
+                duet: line.duet,
+            })
+        })
+        .collect();
+    (!lines.is_empty()).then_some(lines)
+}
+
 /// The lines of a TTML file from the lyric library, as the player's word-timed lyrics. `None`
 /// when no line has a word.
 pub fn from_ttml(lines: Vec<mio_music_sdk::TimedLine>) -> Option<Lyrics> {
