@@ -1945,8 +1945,14 @@ impl Mio {
         // The bar is a glass dock: beside the rail on the pages, across the window over the
         // immersive player.
         let floating = !self.full_player_open;
-        let (dock_left, dock_right, dock_bottom) =
-            (if floating { SIDEBAR_WIDTH + 6. } else { 16. }, 16., 10.);
+        // The left edge slides between the two as the player opens and closes, with a slight
+        // overshoot so the bar settles instead of stopping dead.
+        let open = self.player_motion.dock_visibility;
+        let (dock_left, dock_right, dock_bottom) = (
+            (SIDEBAR_WIDTH + 6.) + (16. - (SIDEBAR_WIDTH + 6.)) * open,
+            16.,
+            10.,
+        );
         let card_height = height - dock_bottom;
         let radius = px(22.);
         let mode = if self.full_player_open {
@@ -2077,6 +2083,9 @@ impl Mio {
         div()
             .id("player-bar")
             .test_support()
+            // Any part of the bar that is not a control opens the player, like the cover does;
+            // the controls and sliders take their own clicks first.
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_full_player(window, cx)))
             .relative()
             .w_full()
             .h(px(card_height))

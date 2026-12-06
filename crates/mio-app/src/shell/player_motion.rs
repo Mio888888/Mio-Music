@@ -54,6 +54,7 @@ pub(super) struct RotationFrame {
 }
 pub(super) struct PlayerMotion {
     open: Tween,
+    dock: Tween,
     playing: Tween,
     pointer: Tween,
     idle: Tween,
@@ -64,6 +65,8 @@ pub(super) struct PlayerMotion {
     was_playing: bool,
     angle: f32,
     pub visibility: f32,
+    /// The bar's own width change: the same open/close, with a little overshoot.
+    pub dock_visibility: f32,
     pub idle_visibility: f32,
     pub settings_visibility: f32,
     pub volume_visibility: f32,
@@ -82,6 +85,7 @@ impl Default for PlayerMotion {
         let now = Instant::now();
         Self {
             open: Tween::new(0.),
+            dock: Tween::new(0.),
             playing: Tween::new(0.),
             pointer: Tween::new(0.),
             idle: Tween::new(0.),
@@ -92,6 +96,7 @@ impl Default for PlayerMotion {
             was_playing: false,
             angle: 0.,
             visibility: 0.,
+            dock_visibility: 0.,
             idle_visibility: 0.,
             settings_visibility: 0.,
             volume_visibility: 0.,
@@ -218,6 +223,14 @@ impl Mio {
             [0.22, 1., 0.36, 1.],
             immediate,
         );
+        motion.dock.target(
+            if self.full_player_open { 1. } else { 0. },
+            now,
+            0.5,
+            [0.34, 1.45, 0.64, 1.],
+            immediate,
+        );
+        motion.dock_visibility = motion.dock.value(now, 0.5, [0.34, 1.45, 0.64, 1.]);
         motion.playing.target(
             if playing { 1. } else { 0. },
             now,
@@ -239,6 +252,7 @@ impl Mio {
         let visible = motion.visibility > 0.;
         if !cx.reduce_motion()
             && (motion.open.active(now, 0.28)
+                || motion.dock.active(now, 0.5)
                 || motion.idle.active(now, 0.44)
                 || motion.settings.active(now, 0.28)
                 || motion.volume.active(now, 0.2)
