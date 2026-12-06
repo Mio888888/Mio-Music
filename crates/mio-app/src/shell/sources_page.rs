@@ -37,12 +37,13 @@ impl Mio {
         } else {
             (Category::Plugins, self.plugin_groups(columns, cx))
         };
-        let tabs = self.page_tabs(
+        let tabs = self.page_tabs_marked(
             &self.pills.sources,
             [
                 ("sources-tab-music", "settings.musicSource.navMusic"),
                 ("sources-tab-plugins", "settings.musicSource.navPlugins"),
             ],
+            [false, !self.plugin_updates().is_empty()],
             !sources,
             |this, plugins, _, cx| this.show_sources_tab(!plugins, cx),
             cx,

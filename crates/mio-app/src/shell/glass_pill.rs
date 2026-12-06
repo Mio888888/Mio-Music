@@ -114,6 +114,19 @@ impl Mio {
         select: fn(&mut Mio, bool, &mut Window, &mut Context<Mio>),
         cx: &mut Context<Self>,
     ) -> Div {
+        self.page_tabs_marked(track, tabs, [false; 2], second, select, cx)
+    }
+
+    /// `page_tabs`, with a small "update" tag on each tab `marked` says so of.
+    pub(super) fn page_tabs_marked(
+        &self,
+        track: &PillTrack,
+        tabs: [(&'static str, &'static str); 2],
+        marked: [bool; 2],
+        second: bool,
+        select: fn(&mut Mio, bool, &mut Window, &mut Context<Mio>),
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mode = self.ui_colors();
         let mut strip = div()
             .relative()
@@ -137,6 +150,7 @@ impl Mio {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .gap(px(6.))
                     .rounded_full()
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -150,6 +164,7 @@ impl Mio {
                     ))
                     .when(active, |button| button.child(track.mark()))
                     .child(self.t(key))
+                    .when(marked[index], |button| button.child(self.update_tag()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         select(this, tab, window, cx);
                         cx.notify();
@@ -158,4 +173,20 @@ impl Mio {
         }
         div().flex().flex_shrink_0().child(strip)
     }
+
+    /// The little tag that says a plugin has a newer version.
+    pub(super) fn update_tag(&self) -> Div {
+        div()
+            .px(px(7.))
+            .rounded_full()
+            .bg(rgb(UPDATE_COLOUR))
+            .text_size(px(10.))
+            .line_height(px(15.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(white())
+            .child(if self.english { "Update" } else { "更新" })
+    }
 }
+
+/// The colour of everything that points at a plugin update.
+pub(super) const UPDATE_COLOUR: u32 = 0xff6b57;

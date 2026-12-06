@@ -301,6 +301,7 @@ impl Mio {
             ),
             (Page::Appearance, "rail-settings", "settings.title"),
         ];
+        let updates = !self.plugin_updates().is_empty();
         let current = items
             .iter()
             .position(|(page, ..)| self.navigation.current() == *page);
@@ -422,6 +423,20 @@ impl Mio {
                             .text_color(white().opacity(if active { 1. } else { 0.74 }))
                             .hover(|style| style.text_color(white()))
                             .child(icon(name).size(px(22. * (1. + lift * 0.11 + near * 0.025))))
+                            // A plugin has a newer version.
+                            .when(updates && page == Page::Sources, |item| {
+                                item.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(5.))
+                                        .right(px(5.))
+                                        .size(px(9.))
+                                        .rounded_full()
+                                        .bg(rgb(super::glass_pill::UPDATE_COLOUR))
+                                        .border_1()
+                                        .border_color(white().opacity(0.9)),
+                                )
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
                     }),
             )

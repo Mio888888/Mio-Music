@@ -762,17 +762,19 @@ impl Mio {
         let busy = self.online_busy;
         let tr = move |zh: &str, en_text: &str| if en { en_text } else { zh }.to_string();
         let sources = self.plugin_sources.show;
+        let updates = self.plugin_updates();
         let header = section_header(
             tr("音乐列表插件", "Music list plugins"),
             self.list_plugins.len(),
             secondary,
         )
-        .child(self.page_tabs(
+        .child(self.page_tabs_marked(
             &self.pills.list_plugins,
             [
                 ("list-plugin-tab-installed", "settings.plugin.installedTab"),
                 ("list-plugin-tab-sources", "settings.plugin.sourcesTab"),
             ],
+            [false, !updates.is_empty()],
             sources,
             |this, sources, _, cx| this.show_plugin_sources(sources, cx),
             cx,
@@ -791,8 +793,12 @@ impl Mio {
                 [only] if title.contains(&only.name) => Vec::new(),
                 all => all.iter().map(|s| s.name.clone()).collect(),
             };
+            let update = updates.get(&plugin.name).map(|(_, version)| version.clone());
             let meta = [
-                (!plugin.version.is_empty()).then(|| format!("v{}", plugin.version)),
+                (!plugin.version.is_empty()).then(|| match &update {
+                    Some(new) => format!("v{} → v{new}", plugin.version),
+                    None => format!("v{}", plugin.version),
+                }),
                 (!plugin.author.is_empty()).then(|| plugin.author.clone()),
                 (!enabled).then(|| tr("已停用", "Disabled")),
             ]
@@ -815,12 +821,22 @@ impl Mio {
                             title,
                             (!meta.is_empty()).then_some(meta),
                             bundled.then(|| tr("内置", "Built-in")),
-                            div().when(waiting, |slot| {
-                                slot.child(status_pill(
-                                    tr("待配置", "Needs setup"),
-                                    Some(rgb(0xffd28c).into()),
-                                ))
-                            }),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .when(update.is_some(), |slot| {
+                                    slot.child(status_pill(
+                                        tr("可更新", "Update available"),
+                                        Some(rgb(super::glass_pill::UPDATE_COLOUR).into()),
+                                    ))
+                                })
+                                .when(waiting, |slot| {
+                                    slot.child(status_pill(
+                                        tr("待配置", "Needs setup"),
+                                        Some(rgb(0xffd28c).into()),
+                                    ))
+                                }),
                             secondary,
                         )),
                 )
@@ -960,6 +976,22 @@ impl Mio {
                     )
                 })
                 .child(div().flex_1())
+                .when(update.is_some(), |row| {
+                    let name = plugin.name.clone();
+                    row.child(
+                        Button::new(SharedString::from(format!(
+                            "list-plugin-update-{}",
+                            plugin.id
+                        )))
+                        .label(tr("更新", "Update"))
+                        .primary()
+                        .small()
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.update_plugin(&name, window, cx)
+                        })),
+                    )
+                })
                 .child(
                     Button::new(SharedString::from(format!(
                         "list-plugin-remove-{}",

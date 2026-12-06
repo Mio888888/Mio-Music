@@ -154,7 +154,7 @@ impl Mio {
     }
 
     /// Installs or updates one plugin of a source.
-    fn install_from_source(
+    pub(super) fn install_from_source(
         &mut self,
         url: String,
         plugin: Offered,
@@ -194,6 +194,49 @@ impl Mio {
             });
         })
         .detach();
+    }
+
+    /// Reads every source that has not been read yet, so the updates are known without anyone
+    /// opening the sources tab.
+    pub(super) fn check_plugin_updates(&mut self, cx: &mut Context<Self>) {
+        self.reload_source_list(cx);
+        for url in self.plugin_sources.sources.urls.clone() {
+            if !self.plugin_sources.catalog.contains_key(&url) {
+                self.load_plugin_source(url, cx);
+            }
+        }
+    }
+
+    /// The installed plugins that a source offers a newer version of: plugin name to the source
+    /// and the version on offer.
+    pub(super) fn plugin_updates(&self) -> BTreeMap<String, (String, String)> {
+        let mut found = BTreeMap::new();
+        for url in &self.plugin_sources.sources.urls {
+            let Some(Catalog::Ready(plugins)) = self.plugin_sources.catalog.get(url) else {
+                continue;
+            };
+            for plugin in plugins.iter() {
+                if self.source_standing(url, plugin).0 == Standing::Update {
+                    found
+                        .entry(plugin.name.clone())
+                        .or_insert_with(|| (url.clone(), plugin.version.clone()));
+                }
+            }
+        }
+        found
+    }
+
+    /// Updates an installed plugin from the source that offers a newer version of it.
+    pub(super) fn update_plugin(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((url, _)) = self.plugin_updates().remove(name) else {
+            return;
+        };
+        let Some(Catalog::Ready(plugins)) = self.plugin_sources.catalog.get(&url) else {
+            return;
+        };
+        if let Some(plugin) = plugins.iter().find(|p| p.name == name).cloned() {
+            self.install_from_source(url, plugin, true, window, cx);
+        }
     }
 
     /// How a source's plugin stands, and the installed version if there is one.

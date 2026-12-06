@@ -287,6 +287,7 @@ impl Mio {
         });
         if seen {
             this.ensure_online_discovery(cx);
+            this.check_plugin_updates(cx);
         } else {
             this.navigation.push(Page::Welcome);
             if let Some(store) = &this.store
