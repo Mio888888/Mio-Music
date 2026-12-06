@@ -2089,9 +2089,9 @@ impl Mio {
         div()
             .id("player-bar")
             .test_support()
-            // Any part of the bar that is not a control opens the player, like the cover does;
-            // the controls and sliders take their own clicks first.
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_full_player(window, cx)))
+            // The bar floats over the page or the full player: nothing under it may receive a
+            // click meant for it. (A kit Button does not stop its click from bubbling.)
+            .occlude()
             .relative()
             .w_full()
             .h(px(card_height))
@@ -2198,6 +2198,16 @@ impl Mio {
                         0.18
                     })),
             )
+            // Any part of the bar that is not a control opens the player. This layer sits under
+            // the controls, which occlude it, so a click on a button never reaches it.
+            .child(
+                div()
+                    .id("player-bar-open")
+                    .absolute()
+                    .size_full()
+                    .rounded(radius)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_full_player(window, cx))),
+            )
             .child(
                 div()
                     .absolute()
@@ -2249,6 +2259,7 @@ impl Mio {
                                     .mr(px(10.))
                                     .flex_shrink_0()
                                     .id("open-full-player-cover")
+                                    .occlude()
                                     .cursor_pointer()
                                     .on_click(cx.listener(
                                         |this, _, window, cx| this.toggle_full_player(window, cx),
@@ -2268,6 +2279,7 @@ impl Mio {
                                     .justify_start()
                                     .min_w_0()
                                     .mr(px(12.))
+                                    .occlude()
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_full_player(window, cx)
@@ -2306,6 +2318,7 @@ impl Mio {
                                     .flex()
                                     .items_center()
                                     .gap(px(3.))
+                                    .occlude()
                                     .child(self.favorite_button(
                                         "like",
                                         self.player.song(),
@@ -2344,6 +2357,7 @@ impl Mio {
                             .items_center()
                             .justify_center()
                             .gap(px(14.))
+                            .occlude()
                             .child(
                                 control(
                                     "previous",
@@ -2412,6 +2426,7 @@ impl Mio {
                                 div()
                                     .flex()
                                     .items_center()
+                                    .occlude()
                                     .gap(px(12.))
                                     .child(
                                         control(
