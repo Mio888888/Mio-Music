@@ -65,9 +65,20 @@ impl Mio {
                     .id(("sources-panel", category.index()))
                     .flex_1()
                     .min_h_0()
+                    // The scroll area reaches out over the page margin, so the shadows of the
+                    // cards are not cut off along the cards' own edges.
+                    .mx(px(-28.))
                     .overflow_y_scroll()
                     .track_scroll(&self.settings_ui.scrolls[category.index()])
-                    .child(div().w_full().flex().flex_col().children(groups)),
+                    .child(
+                        div()
+                            .w_full()
+                            .px(px(28.))
+                            .pb(px(16.))
+                            .flex()
+                            .flex_col()
+                            .children(groups),
+                    ),
             )
             .into_any_element()
     }

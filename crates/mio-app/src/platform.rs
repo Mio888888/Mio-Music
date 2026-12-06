@@ -38,9 +38,71 @@ pub fn configure(window: &mut gpui_kit::Window) -> Result<(), String> {
     }
     Ok(())
 }
-#[cfg(not(target_os = "macos"))]
+/// Windows: the window's corners are the app's to draw (see [`corner`]), so the system's own
+/// rounding is switched off. Windows 11 would otherwise clip and outline the frameless window
+/// at its own, smaller radius on top of the app's. Windows 10 has no such setting; the call
+/// fails there and that is fine.
+#[cfg(target_os = "windows")]
+pub fn configure(window: &mut gpui_kit::Window) -> Result<(), String> {
+    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_DONOTROUND = 1.
+    const WINDOW_CORNER_PREFERENCE: u32 = 33;
+    let Ok(hwnd) = native_window(window) else {
+        return Ok(());
+    };
+    let preference: i32 = 1;
+    // SAFETY: `hwnd` is the live window of this GPUI window; the value outlives the call and
+    // the size passed is its own.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            WINDOW_CORNER_PREFERENCE,
+            std::ptr::from_ref(&preference).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+    Ok(())
+}
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn configure(_: &mut gpui_kit::Window) -> Result<(), String> {
     Ok(())
+}
+
+/// The radius the main window's corners are drawn with. On macOS the system clips the window
+/// to its own corners and the app's content follows them; on Windows and Linux the window is
+/// frameless and transparent, so the app draws the same corners itself, and the surfaces that
+/// reach them (atmosphere, rail, full player) all take this value.
+pub const WINDOW_CORNER: f32 = 20.;
+
+static CORNER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The corner radius to paint with right now: [`WINDOW_CORNER`], or none where the window
+/// fills the screen and a transparent notch would show the desktop through it. macOS keeps its
+/// corners when zoomed, and loses them in full screen.
+pub fn corner() -> f32 {
+    match CORNER.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => WINDOW_CORNER,
+        _ => 0.,
+    }
+}
+
+/// Reads the window's state once per frame, before anything paints with [`corner`].
+pub fn sync_corner(window: &gpui_kit::Window) {
+    let square = window.is_fullscreen()
+        || (!cfg!(target_os = "macos")
+            && (window.is_maximized()
+                || matches!(
+                    window.window_decorations(),
+                    gpui_kit::Decorations::Client { tiling } if tiling.is_tiled()
+                )));
+    CORNER.store(u32::from(square), std::sync::atomic::Ordering::Relaxed);
+    // The kit's root surface and Linux frame follow the same corners (the system owns them on
+    // macOS).
+    gpui_kit::component::set_window_corner(if cfg!(target_os = "macos") {
+        0.
+    } else {
+        corner()
+    });
 }
 
 /// The native window of a GPUI window, on the main thread only.
@@ -230,6 +292,67 @@ pub fn configure_overlay(window: &mut gpui_kit::Window) -> Result<(), String> {
     }
     Ok(())
 }
+/// Puts the system's blur of the desktop behind a borderless, transparent window, cut to the
+/// same corner radius as the glass the window draws, and lets the system cast the shadow from
+/// that shape. The renderer's own backdrop can only blur what its window painted, which in a
+/// window of its own is nothing. Returns an error where there is no such blur, and the caller
+/// then draws an opaque fill instead.
+#[cfg(target_os = "macos")]
+pub fn configure_glass_backdrop(window: &mut gpui_kit::Window, radius: f64) -> Result<(), String> {
+    use cocoa::{
+        appkit::{NSView, NSWindow},
+        base::{YES, id, nil},
+        foundation::NSString,
+    };
+    use objc::{class, msg_send, sel, sel_impl};
+    let native = native_window(window)?;
+    // SAFETY: `native` is the live NSWindow of this GPUI window, used on the main thread; the
+    // effect view is retained by its superview.
+    unsafe {
+        let content: id = native.contentView();
+        if content == nil {
+            return Err("The window has no content view".into());
+        }
+        let frame_view: id = msg_send![content, superview];
+        if frame_view == nil {
+            return Err("The window has no frame view".into());
+        }
+        let effect: id = msg_send![class!(NSVisualEffectView), alloc];
+        let effect: id = msg_send![effect, initWithFrame: NSView::bounds(content)];
+        if effect == nil {
+            return Err("No visual effect view".into());
+        }
+        // NSVisualEffectMaterialHUDWindow, behind the window, always active, dark like the
+        // glass the interface draws on top of it.
+        let _: () = msg_send![effect, setMaterial: 13isize];
+        let _: () = msg_send![effect, setBlendingMode: 0isize];
+        let _: () = msg_send![effect, setState: 1isize];
+        let name = NSString::alloc(nil).init_str("NSAppearanceNameDarkAqua");
+        let appearance: id = msg_send![class!(NSAppearance), appearanceNamed: name];
+        if appearance != nil {
+            let _: () = msg_send![effect, setAppearance: appearance];
+        }
+        // NSViewWidthSizable | NSViewHeightSizable
+        let _: () = msg_send![effect, setAutoresizingMask: 18usize];
+        let _: () = msg_send![effect, setWantsLayer: YES];
+        let layer: id = msg_send![effect, layer];
+        if layer != nil {
+            let _: () = msg_send![layer, setCornerRadius: radius];
+            let _: () = msg_send![layer, setMasksToBounds: YES];
+        }
+        // NSWindowBelow
+        let _: () =
+            msg_send![frame_view, addSubview: effect positioned: -1isize relativeTo: content];
+        native.setHasShadow_(YES);
+        let _: () = msg_send![native, invalidateShadow];
+    }
+    Ok(())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn configure_glass_backdrop(_: &mut gpui_kit::Window, _: f64) -> Result<(), String> {
+    Err("This platform has no blur behind a window".into())
+}
+
 /// The window of the desktop lyric stays above the others, without a taskbar button or an
 /// Alt+Tab entry, like the original's `skip_taskbar` + `always_on_top` window.
 #[cfg(target_os = "windows")]
@@ -324,6 +447,77 @@ pub fn set_click_through(window: &gpui_kit::Window, on: bool) -> Result<(), Stri
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub fn set_click_through(_: &gpui_kit::Window, _: bool) -> Result<(), String> {
     Err("Click-through windows are not implemented on this platform yet".into())
+}
+
+/// Where the pointer is within the window, in logical pixels from its top-left corner, whether
+/// or not the window takes pointer events (a click-through window cannot see its own pointer).
+/// `None` where the platform cannot say.
+#[cfg(target_os = "macos")]
+pub fn cursor_in_window(window: &gpui_kit::Window) -> Option<(f32, f32)> {
+    use cocoa::foundation::NSPoint;
+    use objc::{msg_send, sel, sel_impl};
+    let native = native_window(window).ok()?;
+    // SAFETY: `native` is the live NSWindow of this GPUI window, used on the main thread.
+    let point: NSPoint = unsafe { msg_send![native, mouseLocationOutsideOfEventStream] };
+    // AppKit counts from the bottom-left corner.
+    let height = f32::from(window.bounds().size.height);
+    Some((point.x as f32, height - point.y as f32))
+}
+#[cfg(target_os = "windows")]
+pub fn cursor_in_window(window: &gpui_kit::Window) -> Option<(f32, f32)> {
+    use windows_sys::Win32::{
+        Foundation::{POINT, RECT},
+        UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect},
+    };
+    let hwnd = native_window(window).ok()?;
+    let mut point = POINT { x: 0, y: 0 };
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `hwnd` is the live window of this GPUI window; both out pointers are valid.
+    unsafe {
+        if GetCursorPos(&mut point) == 0 || GetWindowRect(hwnd, &mut rect) == 0 {
+            return None;
+        }
+    }
+    // Both are physical pixels.
+    let scale = window.scale_factor();
+    Some((
+        (point.x - rect.left) as f32 / scale,
+        (point.y - rect.top) as f32 / scale,
+    ))
+}
+#[cfg(target_os = "linux")]
+pub fn cursor_in_window(window: &gpui_kit::Window) -> Option<(f32, f32)> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::{
+        connection::Connection as _, protocol::xproto::ConnectionExt as _,
+        rust_connection::RustConnection,
+    };
+    thread_local! {
+        static CONNECTION: Option<RustConnection> = x11rb::connect(None).ok().map(|(c, _)| c);
+    }
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let id = match handle.as_raw() {
+        RawWindowHandle::Xcb(handle) => handle.window.get(),
+        RawWindowHandle::Xlib(handle) => handle.window as u32,
+        _ => return None,
+    };
+    let scale = window.scale_factor();
+    CONNECTION.with(|connection| {
+        let reply = connection.as_ref()?.query_pointer(id).ok()?.reply().ok()?;
+        Some((
+            f32::from(reply.win_x) / scale,
+            f32::from(reply.win_y) / scale,
+        ))
+    })
+}
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+pub fn cursor_in_window(_: &gpui_kit::Window) -> Option<(f32, f32)> {
+    None
 }
 
 /// Takes the window off the screen without closing it (`NSWindow.orderOut:`), the way the

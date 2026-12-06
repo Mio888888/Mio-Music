@@ -16,9 +16,9 @@ impl Mio {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let active = self.player.song().is_some();
-        let brand = palette
-            .map(|p| p.main)
-            .unwrap_or_else(|| color(mode, "--td-brand-color"));
+        // The popup is a pane of the same glass as the bar, tinted by the cover; its slider is
+        // the pale disc of the cover's hue, never the palette colour the glass is made of.
+        let fill = crate::skin::glass::disc().unwrap_or_else(|| white().opacity(0.92));
         let text = palette
             .map(|p| p.text)
             .unwrap_or_else(|| color(mode, "--player-text-idle"));
@@ -112,7 +112,7 @@ impl Mio {
                             canvas(
                                 |_, _, _| (),
                                 |bounds, _, window, _| {
-                                    window.paint_backdrop(bounds, Corners::all(px(8.)), 8., 1.);
+                                    window.paint_backdrop(bounds, Corners::all(px(14.)), 24., 1.6);
                                 },
                             )
                             .absolute()
@@ -142,18 +142,14 @@ impl Mio {
                         .right(px(-10.))
                         .w(px(40.))
                         .h(px(150.))
-                        .rounded(px(8.))
+                        .rounded(px(14.))
                         .py(px(15.))
                         .px(px(10.))
-                        .bg(text)
+                        .bg(crate::skin::glass::cast(0.66))
+                        .border_1()
+                        .border_color(crate::skin::glass::glass_at(0.36))
                         .opacity(visibility)
-                        .shadow(vec![BoxShadow {
-                            color: black().opacity(0.2),
-                            offset: point(px(0.), px(4.)),
-                            blur_radius: px(12.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
+                        .shadow(crate::skin::glass::dock_shadow(true))
                         .child(
                             div()
                                 .size_full()
@@ -166,7 +162,7 @@ impl Mio {
                                     &self.volume,
                                     &self.volume_pressed,
                                     !self.volume_open,
-                                    brand,
+                                    fill,
                                     cx,
                                 ))
                                 .child(
@@ -176,7 +172,7 @@ impl Mio {
                                         .line_height(relative(1.6))
                                         .mt(px(8.))
                                         .flex_shrink_0()
-                                        .text_color(brand)
+                                        .text_color(white().opacity(0.9))
                                         .child(format!(
                                             "{}%",
                                             (self.player.volume * 100.).round() as u32

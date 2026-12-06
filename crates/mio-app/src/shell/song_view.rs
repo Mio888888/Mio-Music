@@ -552,7 +552,7 @@ impl Mio {
                         )
                         .child(
                             badge(source)
-                                .bg(white().opacity(0.12))
+                                .bg(crate::skin::glass::glass_at(0.12))
                                 .text_color(color(mode, "--td-text-color-secondary")),
                         )
                     })
@@ -1455,7 +1455,7 @@ impl Mio {
             .rounded(px(14.))
             .border_1()
             .border_color(if playing {
-                white().opacity(0.48)
+                crate::skin::glass::glass_at(0.48)
             } else {
                 transparent_black()
             })

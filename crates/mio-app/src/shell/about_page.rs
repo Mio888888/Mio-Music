@@ -20,7 +20,7 @@ fn pane(id: &'static str) -> Stateful<Div> {
         .flex_col()
         .rounded(px(18.))
         .border_1()
-        .border_color(white().opacity(0.20))
+        .border_color(crate::skin::glass::glass_at(0.20))
         .bg(glass::panel_fill(false))
         .shadow(glass::panel_shadow())
 }
@@ -122,9 +122,9 @@ impl Mio {
                                             .px(px(9.))
                                             .py(px(1.))
                                             .rounded_full()
-                                            .bg(white().opacity(0.14))
+                                            .bg(crate::skin::glass::glass_at(0.14))
                                             .border_1()
-                                            .border_color(white().opacity(0.30))
+                                            .border_color(crate::skin::glass::glass_at(0.30))
                                             .text_size(px(12.))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(format!("v{}", env!("CARGO_PKG_VERSION"))),

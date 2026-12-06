@@ -16,8 +16,6 @@ const ITEM: f32 = 40.;
 const GAP: f32 = 20.;
 /// The space under the floating player dock.
 const DOCK_MARGIN: f32 = 10.;
-/// The window's own corner radius, which the pane must not paint outside.
-const CORNER: f32 = 20.;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct RailSpring {
@@ -99,7 +97,7 @@ impl Shape {
     }
 }
 
-fn pane(shape: Shape) -> impl IntoElement {
+fn pane(shape: Shape, corner: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -122,37 +120,28 @@ fn pane(shape: Shape) -> impl IntoElement {
                     window.paint_path(path, tint);
                 }
             };
-            // The shadow the pane casts to its right.
-            for (shift, width, alpha) in [(6., 12., 0.022), (4., 7., 0.035), (2., 3., 0.05)] {
-                stroke(
-                    window,
-                    shift,
-                    width,
-                    Hsla::from(rgb(0x0f1c2a)).opacity(alpha),
-                );
-            }
             let mut fill = PathBuilder::fill();
-            fill.move_to(at(0., CORNER));
-            fill.curve_to(at(CORNER, 0.), at(0., 0.));
+            fill.move_to(at(0., corner));
+            fill.curve_to(at(corner, 0.), at(0., 0.));
             for &y in &ys {
                 fill.line_to(at(shape.edge(y), y));
             }
-            fill.line_to(at(CORNER, height));
-            fill.curve_to(at(0., height - CORNER), at(0., height));
+            fill.line_to(at(corner, height));
+            fill.curve_to(at(0., height - corner), at(0., height));
             fill.close();
             if let Ok(path) = fill.build() {
                 window.paint_path(
                     path,
                     linear_gradient(
                         90.,
-                        linear_color_stop(white().opacity(0.115), 0.),
+                        linear_color_stop(crate::skin::glass::glass_at(0.115), 0.),
                         linear_color_stop(Hsla::from(rgb(0xe4f4ff)).opacity(0.17), 1.),
                     ),
                 );
             }
             // Inner caustic, rim, then the bright crest over the swell.
             stroke(window, -2., 1.5, Hsla::from(rgb(0xdcf2ff)).opacity(0.20));
-            stroke(window, 0., 1., white().opacity(0.28));
+            stroke(window, 0., 1., crate::skin::glass::glass_at(0.28));
             if shape.swell > 0.5 {
                 let from = (shape.y - shape.spread).max(0.);
                 let to = (shape.y + shape.spread).min(height);
@@ -165,7 +154,7 @@ fn pane(shape: Shape) -> impl IntoElement {
                     path.line_to(at(shape.edge(end), end));
                     if let Ok(path) = path.build() {
                         let strength = bell((start + end) * 0.5 - shape.y, shape.spread);
-                        window.paint_path(path, white().opacity(0.56 * strength));
+                        window.paint_path(path, crate::skin::glass::glass_at(0.56 * strength));
                     }
                     start = end;
                 }
@@ -185,7 +174,7 @@ fn glow(x: f32, y: f32, alpha: f32) -> Div {
         .size(px(16.))
         .rounded_full()
         .shadow(vec![
-            BoxShadow::new(px(0.), px(0.), white().opacity(alpha))
+            BoxShadow::new(px(0.), px(0.), crate::skin::glass::glass_at(alpha))
                 .blur_radius(px(48.))
                 .spread_radius(px(18.)),
         ])
@@ -193,7 +182,7 @@ fn glow(x: f32, y: f32, alpha: f32) -> Div {
 
 /// The soft light of the selected destination.
 fn selected_shadow() -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.), px(0.), white().opacity(0.13)).blur_radius(px(18.))]
+    vec![BoxShadow::new(px(0.), px(0.), crate::skin::glass::glass_at(0.13)).blur_radius(px(18.))]
 }
 
 impl Mio {
@@ -246,7 +235,7 @@ impl Mio {
             // what shows through a line icon.
             .when(active, |brand| {
                 brand.shadow(vec![
-                    BoxShadow::new(px(0.), px(0.), white().opacity(0.26))
+                    BoxShadow::new(px(0.), px(0.), crate::skin::glass::glass_at(0.26))
                         .blur_radius(px(18.))
                         .spread_radius(px(3.)),
                 ])
@@ -273,7 +262,7 @@ impl Mio {
                         .rounded_full()
                         .bg(rgb(crate::skin::glass::GREEN))
                         .border_1()
-                        .border_color(white().opacity(0.7))
+                        .border_color(crate::skin::glass::glass_at(0.7))
                         .text_color(rgb(0x0b2a18))
                         .text_size(px(10.))
                         .line_height(px(14.))
@@ -373,7 +362,8 @@ impl Mio {
                     this.rail_hover(None, cx);
                 }
             }))
-            .child(pane(shape))
+            // The window's own corner, which the pane must not paint outside.
+            .child(pane(shape, crate::platform::corner()))
             .when(spring.presence > 0.01, |rail| {
                 rail.child(glow(
                     BASE * 0.5 + 4. + swell * 0.45,

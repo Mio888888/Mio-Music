@@ -685,12 +685,17 @@ impl Mio {
                     .id("settings-scroll")
                     .flex_1()
                     .min_h_0()
+                    // The scroll area reaches out over the page margin, so the shadows of the
+                    // cards are not cut off along the cards' own edges.
+                    .mx(px(-28.))
                     .overflow_y_scroll()
                     .track_scroll(&self.settings_ui.page_scroll)
                     .child(
                         div()
                             .id(("settings-section", active))
                             .w_full()
+                            .px(px(28.))
+                            .pb(px(16.))
                             .children(groups),
                     ),
             )

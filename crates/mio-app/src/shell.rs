@@ -1880,6 +1880,7 @@ impl Mio {
             .filter(|_| floating && self.player.song().is_some())
             .map(|palette| palette.main.opacity(0.2));
         let dock_fill = crate::skin::glass::panel_fill(floating);
+        let disc = crate::skin::glass::disc();
         let control =
             |id: &'static str, name: &'static str, label: String, mode: Mode, _cx: &App| {
                 let text = palette
@@ -1910,7 +1911,8 @@ impl Mio {
                     hover,
                     if play {
                         if palette.is_some() {
-                            white().opacity(0.2)
+                            // A disc of the cover's own glass, not a grey one.
+                            crate::skin::glass::glass_at(0.26)
                         } else {
                             white()
                         }
@@ -1919,7 +1921,7 @@ impl Mio {
                     },
                     if play {
                         if palette.is_some() {
-                            white().opacity(0.33)
+                            crate::skin::glass::glass_at(0.5)
                         } else {
                             white().opacity(0.88)
                         }
@@ -1969,6 +1971,7 @@ impl Mio {
                 palette.map(|p| (p.main, p.hover)),
                 edge_width,
                 edge_radius,
+                self.player.status == Status::Playing && !cx.reduce_motion(),
             )
             .into_any_element()
         } else {
@@ -1991,14 +1994,11 @@ impl Mio {
             .ml(px(dock_left))
             .w(px(viewport_width - dock_left - dock_right))
             .rounded(radius)
+            // The hairline is its own layer further down, under the progress thumb: a border is
+            // painted over the children, and would cut through the thumb in the corner.
             .border_1()
-            .border_color(white().opacity(if floating { 0.40 } else { 0.18 }))
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(14.), rgba(0x0c162247).into())
-                    .blur_radius(px(30.))
-                    .spread_radius(px(-6.)),
-                crate::skin::glass::inner_highlight(if floating { 0.55 } else { 0.18 }),
-            ])
+            .border_color(transparent_black())
+            .shadow(crate::skin::glass::dock_shadow(floating))
             .bg(dock_fill)
             .when(cfg!(target_os = "macos"), |bar| bar.bg(transparent_black()))
             .when_some(dock_wash, |bar, wash| {
@@ -2046,6 +2046,21 @@ impl Mio {
                     bar
                 }
             })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-1.))
+                    .left(px(-1.))
+                    .right(px(-1.))
+                    .bottom(px(-1.))
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(crate::skin::glass::glass_at(if floating {
+                        0.46
+                    } else {
+                        0.18
+                    })),
+            )
             .child(
                 div()
                     .absolute()
@@ -2222,9 +2237,10 @@ impl Mio {
                                 )
                                 .size(px(36.))
                                 .bg(if palette.is_some() {
-                                    white().opacity(0.2)
+                                    crate::skin::glass::glass_at(0.26)
                                 } else if floating {
-                                    color(mode, "--player-btn-bg-idle")
+                                    // A pale disc of the cover's hue: the dark glyph stays readable.
+                                    disc.unwrap_or_else(|| color(mode, "--player-btn-bg-idle"))
                                 } else {
                                     // Dark ink needs the bright disc on the dark player.
                                     white().opacity(0.9)
@@ -2344,6 +2360,9 @@ impl Mio {
 impl Render for Mio {
     #[allow(refining_impl_trait)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // Every view of this frame, whichever page it belongs to, tints its glass with the cover.
+        crate::skin::glass::set_accent(self.ui_colors().song.map(|song| song.base));
+        crate::platform::sync_corner(window);
         let cover_view_key = (
             self.navigation.current(),
             window.viewport_size(),

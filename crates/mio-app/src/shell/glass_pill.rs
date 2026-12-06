@@ -76,9 +76,9 @@ impl PillTrack {
                 window.paint_quad(PaintQuad {
                     bounds,
                     corner_radii: Corners::all(radius),
-                    background: white().opacity(0.22).into(),
+                    background: crate::skin::glass::glass_at(0.22).into(),
                     border_widths: Edges::all(px(1.)),
-                    border_color: white().opacity(0.62),
+                    border_color: crate::skin::glass::glass_at(0.62),
                     border_style: BorderStyle::Solid,
                 });
             },
@@ -121,9 +121,9 @@ impl Mio {
             .gap(px(4.))
             .p(px(3.))
             .rounded_full()
-            .bg(white().opacity(0.07))
+            .bg(crate::skin::glass::glass_at(0.07))
             .border_1()
-            .border_color(white().opacity(0.14))
+            .border_color(crate::skin::glass::glass_at(0.14))
             .child(track.slider(999.));
         for (index, (id, key)) in tabs.into_iter().enumerate() {
             let tab = index == 1;

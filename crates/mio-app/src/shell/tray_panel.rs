@@ -10,9 +10,11 @@ const WIDTH: f32 = 336.;
 const MAX_HEIGHT: f32 = 436.;
 /// Fixed parts: the header with the controls, the queue's title row, the list's bottom
 /// padding and the border; and what an empty queue shows in place of rows.
-const HEADER: f32 = 146.;
+const HEADER: f32 = 188.;
 const LIST_TITLE: f32 = 30.;
-const LIST_PADDING: f32 = 6.;
+const LIST_PADDING: f32 = 10.;
+/// The panel's corner radius: the glass, its border and the blur behind it all share it.
+const RADIUS: f32 = 22.;
 const BORDER: f32 = 2.;
 const ROW: f32 = 44.;
 const EMPTY_BODY: f32 = 56.;
@@ -67,6 +69,8 @@ pub struct TrayPanel {
     volume: Entity<SliderState>,
     volume_pressed: Rc<Cell<bool>>,
     height: f32,
+    /// The system blurs the desktop behind the window, so the fills can be thin.
+    blurred: bool,
     snapshot: Snapshot,
     _subscriptions: Vec<Subscription>,
 }
@@ -147,7 +151,11 @@ impl Mio {
                     if let Err(error) = crate::platform::configure_overlay(window) {
                         eprintln!("Unable to configure the tray panel: {error}");
                     }
-                    let view = cx.new(|cx| TrayPanel::new(main, window, cx));
+                    // Without the system's blur the panel keeps a nearly opaque fill.
+                    let blurred =
+                        crate::platform::configure_glass_backdrop(window, f64::from(RADIUS))
+                            .is_ok();
+                    let view = cx.new(|cx| TrayPanel::new(main, blurred, window, cx));
                     cx.new(|cx| Root::new(view, window, cx).bg(transparent_black()))
                 })
             });
@@ -224,7 +232,7 @@ impl Mio {
 }
 
 impl TrayPanel {
-    fn new(main: Entity<Mio>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(main: Entity<Mio>, blurred: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let follow = cx.observe_in(&main, window, |this, main, window, cx| {
             if main.read(cx).tray_panel_close {
                 this.close(window, false, cx);
@@ -345,6 +353,7 @@ impl TrayPanel {
             volume,
             volume_pressed: Rc::new(Cell::new(false)),
             height,
+            blurred,
             snapshot: main_snapshot,
             _subscriptions: vec![follow, activation, seek, level],
         }
@@ -483,6 +492,7 @@ impl Render for TrayPanel {
             muted,
             lyric_open,
         } = self.snapshot.clone();
+        let blurred = self.blurred;
         let (progress, progress_pressed) = (self.progress.clone(), self.progress_pressed.clone());
         let (volume, volume_pressed) = (self.volume.clone(), self.volume_pressed.clone());
         let playing = status == Status::Playing;
@@ -503,12 +513,13 @@ impl Render for TrayPanel {
         } else {
             color(mode, "--player-btn-bg-hover-idle")
         };
+        let ink = color(mode, "--td-text-color-anti");
+        let disc = crate::skin::glass::disc().unwrap_or_else(|| white().opacity(0.9));
         let primary = color(mode, "--td-text-color-primary");
         let secondary = color(mode, "--td-text-color-secondary");
         let placeholder = color(mode, "--td-text-color-placeholder");
         let brand = color(mode, "--td-brand-color");
         let surface = color(mode, "--mobile-glass-bg-strong");
-        let row_hover = color(mode, "--td-bg-color-container-hover");
         let border = color(mode, "--td-border-level-1-color");
 
         let plain = |id, name, label: &str, size, icon| Tool {
@@ -547,12 +558,20 @@ impl Render for TrayPanel {
             format!("{}:{:02}", seconds / 60, seconds % 60)
         };
 
+        let glass = |alpha: f32| crate::skin::glass::glass_at(alpha);
         let cover_view = div()
-            .size(px(52.))
+            .size(px(56.))
             .flex_shrink_0()
-            .rounded(px(10.))
+            .rounded(px(14.))
             .overflow_hidden()
-            .bg(white().opacity(0.14))
+            .bg(glass(0.16))
+            .border_1()
+            .border_color(glass(0.34))
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(6.), crate::skin::glass::cast(0.4))
+                    .blur_radius(px(14.))
+                    .spread_radius(px(-4.)),
+            ])
             .flex()
             .items_center()
             .justify_center()
@@ -569,13 +588,19 @@ impl Render for TrayPanel {
             .flex()
             .items_center()
             .flex_shrink_0()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded_full()
+            .bg(glass(0.12))
+            .border_1()
+            .border_color(glass(0.26))
             .child(Self::on(
-                plain("panel-home", "Home", "显示主窗口", 26., 16.).build(),
+                plain("panel-home", "Home", "显示主窗口", 24., 16.).build(),
                 cx,
                 |main, window, _| show_main(main, window, |_| {}),
             ))
             .child(Self::on(
-                plain("panel-search", "Search", "搜索", 26., 16.).build(),
+                plain("panel-search", "Search", "搜索", 24., 16.).build(),
                 cx,
                 |main, window, cx| {
                     show_main(main, window, |main| main.go(Page::Search, cx));
@@ -590,14 +615,14 @@ impl Render for TrayPanel {
                         transparent_black()
                     },
                     hover_background: play_hover_background,
-                    ..plain("panel-lyric", "DesktopLyric", "桌面歌词", 26., 17.)
+                    ..plain("panel-lyric", "DesktopLyric", "桌面歌词", 24., 17.)
                 }
                 .build(),
                 cx,
                 |main, window, cx| main.toggle_desktop_lyric(window.scale_factor(), cx),
             ))
             .child(Self::on(
-                plain("panel-quit", "Power", "退出", 26., 16.).build(),
+                plain("panel-quit", "Power", "退出", 24., 16.).build(),
                 cx,
                 |_, _, cx| cx.quit(),
             ));
@@ -613,12 +638,12 @@ impl Render for TrayPanel {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
+                    .gap(px(4.))
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(14.))
-                            .line_height(px(20.))
+                            .text_size(px(16.))
+                            .line_height(px(22.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(
                                 palette
@@ -635,6 +660,33 @@ impl Render for TrayPanel {
                             .text_color(text)
                             .child(subtitle),
                     ),
+            );
+        // What the player is doing, and the way to the rest of the app.
+        let caption = match (song.is_some(), status) {
+            (false, _) => "Mio Music",
+            (true, Status::Playing) => "正在播放",
+            (true, Status::Loading) => "缓冲中…",
+            (true, _) => "已暂停",
+        };
+        let top_bar = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(28.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(text)
+                    .child(div().size(px(6.)).rounded_full().bg(if playing {
+                        hover
+                    } else {
+                        text.opacity(0.5)
+                    }))
+                    .child(caption),
             )
             .child(actions);
 
@@ -676,7 +728,7 @@ impl Render for TrayPanel {
                     .items_center()
                     .gap(px(10.))
                     .child(Self::on(
-                        plain("panel-prev", "SkipPrev", "上一首", 30., 20.)
+                        plain("panel-prev", "SkipPrev", "上一首", 34., 22.)
                             .build()
                             .disabled(!active),
                         cx,
@@ -687,12 +739,13 @@ impl Render for TrayPanel {
                             id: "panel-play",
                             name: if playing { "Pause" } else { "PlayFilled" },
                             label: if playing { "暂停" } else { "播放" }.into(),
-                            size: 36.,
+                            size: 44.,
                             icon: 22.,
-                            foreground: hover,
-                            hover,
-                            background: play_background,
-                            hover_background: play_hover_background,
+                            // A pale disc of the cover's hue under dark ink, as on the player bar.
+                            foreground: ink,
+                            hover: ink,
+                            background: disc,
+                            hover_background: white().opacity(0.98),
                         }
                         .build()
                         .disabled(!active),
@@ -700,7 +753,7 @@ impl Render for TrayPanel {
                         |main, _, cx| main.toggle_play(cx),
                     ))
                     .child(Self::on(
-                        plain("panel-next", "SkipNext", "下一首", 30., 20.)
+                        plain("panel-next", "SkipNext", "下一首", 34., 22.)
                             .build()
                             .disabled(!active),
                         cx,
@@ -737,11 +790,23 @@ impl Render for TrayPanel {
             .flex_col()
             .flex_shrink_0()
             .h(px(HEADER))
-            .gap(px(10.))
+            .gap(px(8.))
             .px(px(14.))
-            .pt(px(12.))
-            .pb(px(10.))
-            .bg(tint)
+            .pt(px(8.))
+            .pb(px(12.))
+            // The corners are the panel's own: a square background would show beyond them.
+            .rounded_t(px(RADIUS - 1.))
+            // The tint fades out downwards, so the header has no hard lower edge.
+            .bg(if blurred {
+                linear_gradient(
+                    180.,
+                    linear_color_stop(tint.opacity(0.62), 0.),
+                    linear_color_stop(tint.opacity(0.18), 1.),
+                )
+            } else {
+                tint.into()
+            })
+            .child(top_bar)
             .child(info)
             .child(progress_row)
             .child(transport);
@@ -754,7 +819,7 @@ impl Render for TrayPanel {
                 .flex_1()
                 .min_h_0()
                 .px(px(6.))
-                .pb(px(6.))
+                .pb(px(LIST_PADDING))
                 .overflow_y_scroll(),
             |list, (index, song, liked, current)| {
                 let cover = song
@@ -777,10 +842,17 @@ impl Render for TrayPanel {
                         .h(px(44.))
                         .px(px(8.))
                         .flex_shrink_0()
-                        .rounded(px(8.))
+                        .rounded(px(13.))
                         .cursor_pointer()
-                        .when(current, |row| row.bg(brand.opacity(0.1)))
-                        .hover(move |row| row.bg(row_hover))
+                        // The song on is a lit pill of glass; the others light up under the pointer.
+                        .when(current, |row| {
+                            row.bg(crate::skin::glass::glass_at(0.2))
+                                .border_1()
+                                .border_color(crate::skin::glass::glass_at(0.34))
+                        })
+                        .when(!current, |row| {
+                            row.hover(|row| row.bg(crate::skin::glass::glass_at(0.1)))
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.act(cx, move |main, _, cx| main.play_index(index, cx));
                         }))
@@ -788,9 +860,11 @@ impl Render for TrayPanel {
                             div()
                                 .size(px(32.))
                                 .flex_shrink_0()
-                                .rounded(px(6.))
+                                .rounded(px(8.))
                                 .overflow_hidden()
                                 .bg(border)
+                                .border_1()
+                                .border_color(crate::skin::glass::glass_at(0.28))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -862,7 +936,14 @@ impl Render for TrayPanel {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(surface)
+            .rounded_b(px(RADIUS - 1.))
+            .border_t_1()
+            .border_color(crate::skin::glass::glass_at(0.16))
+            .bg(if blurred {
+                crate::skin::glass::cast(0.3)
+            } else {
+                surface
+            })
             .child(
                 div()
                     .flex()
@@ -871,10 +952,23 @@ impl Render for TrayPanel {
                     .px(px(14.))
                     .h(px(30.))
                     .flex_shrink_0()
-                    .text_size(px(11.))
-                    .text_color(placeholder)
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(secondary)
                     .child("播放队列")
-                    .child(format!("{total} 首")),
+                    .child(
+                        div()
+                            .px(px(8.))
+                            .h(px(18.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(crate::skin::glass::glass_at(0.14))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(placeholder)
+                            .child(format!("{total} 首")),
+                    ),
             )
             .child(if total == 0 {
                 div()
@@ -894,15 +988,17 @@ impl Render for TrayPanel {
             .size_full()
             .flex()
             .flex_col()
-            .rounded(px(24.))
+            .rounded(px(RADIUS))
             .overflow_hidden()
-            .bg(surface)
+            .bg(if blurred {
+                crate::skin::glass::panel_fill(true)
+            } else {
+                surface.into()
+            })
             .border_1()
             .border_color(crate::skin::glass::overlay_border())
-            .shadow(vec![
-                BoxShadow::new(px(0.), px(6.), black().opacity(0.3)).blur_radius(px(18.)),
-                crate::skin::glass::inner_highlight(0.5),
-            ])
+            // The cast shadow is the system's, from the shape of the blur; the rim is ours.
+            .shadow(crate::skin::glass::dock_shadow(true))
             .child(header)
             .child(queue)
     }

@@ -735,7 +735,7 @@ impl Mio {
             .size(px(width))
             .flex_shrink_0()
             .rounded(px(radius))
-            .shadow(crate::skin::glass::panel_shadow())
+            .shadow(crate::skin::glass::tile_shadow(false))
             .child(
                 gpui_kit::base::Button::new(SharedString::from(format!(
                     "playlist-cover-{}",

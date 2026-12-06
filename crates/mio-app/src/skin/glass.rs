@@ -32,6 +32,132 @@ fn tint(hex: u32, alpha: f32) -> Hsla {
     solid(hex).opacity(alpha)
 }
 
+/// The colours the cover lends to the glass: tints of the surfaces, the brand colour and
+/// the wash of the canvas, all derived from the cover's main colour.
+#[derive(Clone, Copy)]
+struct Tints {
+    /// A pastel of the cover hue that stands in for white on every glass surface.
+    glass: [f32; 3],
+    /// The brand colour: near white, with the cover's hue.
+    brand: [f32; 3],
+    brand_hover: [f32; 3],
+    brand_active: [f32; 3],
+    /// A mid-dark version of the cover colour, for the overlays and the canvas wash.
+    deep: [f32; 3],
+    /// Alpha multiplier of the glass: a warm tint over the cool canvas cancels towards grey,
+    /// so yellows and oranges need more body to read.
+    body: f32,
+    /// How much of `deep` the canvas takes.
+    wash: f32,
+}
+
+thread_local! {
+    // The interface runs on one thread; the main window sets this each frame and every view,
+    // of any window, reads it while it builds its elements.
+    static TINTS: std::cell::Cell<Option<Tints>> = const { std::cell::Cell::new(None) };
+}
+
+fn to_hsl([r, g, b]: [f32; 3]) -> [f32; 3] {
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) * 0.5;
+    if (max - min).abs() < 1e-6 {
+        return [0., 0., l];
+    }
+    let d = max - min;
+    let s = d / (1. - (2. * l - 1.).abs());
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.)
+    } else if max == g {
+        (b - r) / d + 2.
+    } else {
+        (r - g) / d + 4.
+    };
+    [h / 6., s, l]
+}
+
+fn from_hsl([h, s, l]: [f32; 3]) -> [f32; 3] {
+    let c = (1. - (2. * l - 1.).abs()) * s;
+    let x = c * (1. - ((h * 6.).rem_euclid(2.) - 1.).abs());
+    let m = l - c * 0.5;
+    let (r, g, b) = match (h * 6.).floor() as i32 {
+        0 => (c, x, 0.),
+        1 => (x, c, 0.),
+        2 => (0., c, x),
+        3 => (0., x, c),
+        4 => (x, 0., c),
+        _ => (c, 0., x),
+    };
+    [r + m, g + m, b + m]
+}
+
+impl Tints {
+    fn of(base: [u8; 3]) -> Self {
+        let [h, s, _] = to_hsl(base.map(|c| f32::from(c) / 255.));
+        // A grey cover still reads as grey; a vivid one keeps most of its colour.
+        let s = s.clamp(0., 0.9);
+        // 1 at yellow/orange, 0 from green and red outwards.
+        let warm = 1. - ((h - 0.14).abs() / 0.1).min(1.);
+        // Yellows are bright at any lightness; the colour is scaled down until white text
+        // sits on it comfortably.
+        let mut deep = from_hsl([
+            h,
+            s.max(0.2 + 0.4 * warm).min(0.7 + 0.15 * warm),
+            0.32 + 0.12 * warm,
+        ]);
+        let luma = 0.2126 * deep[0] + 0.7152 * deep[1] + 0.0722 * deep[2];
+        if luma > 0.3 {
+            deep = deep.map(|c| c * 0.3 / luma);
+        }
+        Self {
+            glass: from_hsl([h, s.min(0.9), 0.68]),
+            brand: from_hsl([h, s * 0.55, 0.92]),
+            brand_hover: from_hsl([h, s * 0.5, 0.96]),
+            brand_active: from_hsl([h, s * 0.6, 0.84]),
+            deep,
+            body: 1.3 + 0.9 * warm,
+            wash: 0.46 + 0.14 * warm,
+        }
+    }
+}
+
+/// Sets the cover colour the glass follows; `None` returns it to plain white glass.
+pub fn set_accent(base: Option<[u8; 3]>) {
+    TINTS.with(|tints| tints.set(base.map(Tints::of)));
+}
+
+fn tints() -> Option<Tints> {
+    TINTS.with(std::cell::Cell::get)
+}
+
+fn rgba(rgb: [f32; 3], alpha: f32) -> Hsla {
+    Hsla::from(Rgba {
+        r: rgb[0],
+        g: rgb[1],
+        b: rgb[2],
+        a: alpha,
+    })
+}
+
+/// White glass at `alpha`, tinted with the cover's hue when there is one.
+pub fn glass_at(alpha: f32) -> Hsla {
+    match tints() {
+        // A touch more body than plain white glass, so the hue carries.
+        Some(tints) => rgba(tints.glass, (alpha * tints.body).min(1.)),
+        None => white_at(alpha),
+    }
+}
+
+/// The play button's disc: an opaque pale glass in the cover's hue, so the dark glyph and the
+/// disc stand out from a bar of any colour. `None` keeps the plain white disc.
+pub fn disc() -> Option<Hsla> {
+    tints().map(|tints| rgba(tints.glass.map(|c| c * 0.25 + 0.75), 0.96))
+}
+
+/// A brand colour: white without a cover, else near white in the cover's hue.
+fn brand(pick: impl Fn(&Tints) -> [f32; 3], plain: Hsla) -> Hsla {
+    tints().map_or(plain, |tints| rgba(pick(&tints), 1.))
+}
+
 /// The glass value of a colour token, or `None` for a token that keeps its original value.
 pub fn color(mode: Mode, key: &str) -> Option<Hsla> {
     let dark = mode == Mode::Dark;
@@ -62,15 +188,17 @@ pub fn color(mode: Mode, key: &str) -> Option<Hsla> {
         "--td-text-color-anti" => solid(INK),
 
         // The accent is white glass: fills carry ink, tints are thin white.
-        "--td-brand-color" | "--search-keyword-color" => white(),
-        "--td-brand-color-hover" => solid(0xf1f5f8),
-        "--td-brand-color-active" => solid(0xdfe6ec),
-        "--td-brand-color-focus" | "--td-brand-color-light" => white_at(0.20),
-        "--td-brand-color-1" => white_at(0.12),
-        "--td-brand-color-3" => white_at(0.46),
-        "--td-brand-color-4" => white_at(0.24),
-        "--td-brand-color-5" => white_at(0.30),
-        "--td-brand-color-6" | "--td-brand-color-7" | "--td-brand-color-8" => solid(0xdfe6ec),
+        "--td-brand-color" | "--search-keyword-color" => brand(|t| t.brand, white()),
+        "--td-brand-color-hover" => brand(|t| t.brand_hover, solid(0xf1f5f8)),
+        "--td-brand-color-active" => brand(|t| t.brand_active, solid(0xdfe6ec)),
+        "--td-brand-color-focus" | "--td-brand-color-light" => glass_at(0.20),
+        "--td-brand-color-1" => glass_at(0.12),
+        "--td-brand-color-3" => glass_at(0.46),
+        "--td-brand-color-4" => glass_at(0.24),
+        "--td-brand-color-5" => glass_at(0.30),
+        "--td-brand-color-6" | "--td-brand-color-7" | "--td-brand-color-8" => {
+            brand(|t| t.brand_active, solid(0xdfe6ec))
+        }
 
         "--td-success-color" => solid(GREEN),
         "--td-success-color-hover" => solid(0x4ee88c),
@@ -93,39 +221,39 @@ pub fn color(mode: Mode, key: &str) -> Option<Hsla> {
         | "--settings-feature-bg"
         | "--settings-preview-bg"
         | "--song-list-header-bg"
-        | "--mobile-glass-bg" => white_at(if dark { 0.09 } else { 0.13 }),
+        | "--mobile-glass-bg" => glass_at(if dark { 0.09 } else { 0.13 }),
         "--td-bg-color-secondarycontainer" | "--theme-bg-tertiary" => {
-            white_at(if dark { 0.06 } else { 0.09 })
+            glass_at(if dark { 0.06 } else { 0.09 })
         }
         "--td-bg-color-specialcomponent" | "--song-list-quality-bg" | "--song-list-source-bg" => {
-            white_at(0.12)
+            glass_at(0.12)
         }
-        "--td-bg-color-component" => white_at(0.14),
-        "--td-bg-color-component-disabled" => white_at(0.07),
+        "--td-bg-color-component" => glass_at(0.14),
+        "--td-bg-color-component-disabled" => glass_at(0.07),
         "--td-bg-color-component-hover"
         | "--td-bg-color-container-hover"
         | "--theme-hover-bg"
         | "--settings-nav-hover-bg"
-        | "--song-list-item-hover" => white_at(0.13),
+        | "--song-list-item-hover" => glass_at(0.13),
         "--td-bg-color-component-active"
         | "--td-bg-color-container-active"
-        | "--song-list-item-playing" => white_at(0.22),
-        "--settings-nav-active-bg" => white_at(0.24),
-        "--settings-nav-active-border" => white_at(0.68),
-        "--settings-sidebar-bg" => white_at(if dark { 0.05 } else { 0.08 }),
+        | "--song-list-item-playing" => glass_at(0.22),
+        "--settings-nav-active-bg" => glass_at(0.24),
+        "--settings-nav-active-border" => glass_at(0.68),
+        "--settings-sidebar-bg" => glass_at(if dark { 0.05 } else { 0.08 }),
         "--song-list-quality-color" | "--song-list-source-color" => white_at(0.88),
 
         "--td-border-level-1-color"
         | "--theme-border"
         | "--song-list-header-border"
-        | "--song-list-item-border" => white_at(0.18),
+        | "--song-list-item-border" => glass_at(0.18),
         "--td-border-level-2-color"
         | "--td-component-border"
         | "--settings-feature-border"
         | "--settings-preview-border"
-        | "--mobile-glass-border" => white_at(0.28),
-        "--td-component-stroke" => white_at(0.15),
-        "--settings-group-border" => white_at(0.22),
+        | "--mobile-glass-border" => glass_at(0.34),
+        "--td-component-stroke" => glass_at(0.15),
+        "--settings-group-border" => glass_at(0.32),
         "--settings-group-shadow" => tint(0x121c28, 0.18),
 
         "--td-mask-active" | "--mobile-scrim" => tint(0x0a101a, 0.56),
@@ -133,10 +261,10 @@ pub fn color(mode: Mode, key: &str) -> Option<Hsla> {
 
         "--player-text-idle" => white_at(0.84),
         "--player-text-hover-idle" => white(),
-        "--player-btn-bg-idle" => white_at(0.18),
-        "--player-btn-bg-hover-idle" => white_at(0.28),
-        "--player-bg-idle" | "--player-bg-default" => white_at(0.12),
-        "--search-info-bg" => white_at(0.12),
+        "--player-btn-bg-idle" => glass_at(0.18),
+        "--player-btn-bg-hover-idle" => glass_at(0.28),
+        "--player-bg-idle" | "--player-bg-default" => glass_at(0.12),
+        "--search-info-bg" => glass_at(0.12),
         _ => return None,
     })
 }
@@ -144,9 +272,22 @@ pub fn color(mode: Mode, key: &str) -> Option<Hsla> {
 /// Fill of anything floating above the page: menus, drawers, dialogs, toasts. Nearly opaque,
 /// so it stays readable where the renderer cannot blur what is behind it.
 pub fn overlay(mode: Mode) -> Hsla {
-    match mode {
-        Mode::Light => tint(0x2c3a4e, 0.96),
-        Mode::Dark => tint(0x1a2534, 0.97),
+    let (base, alpha) = match mode {
+        Mode::Light => (0x2c3a4e, 0.96),
+        Mode::Dark => (0x1a2534, 0.97),
+    };
+    match tints() {
+        // The pane takes a quarter of the cover's colour.
+        Some(tints) => {
+            let base = Rgba::from(rgb(base));
+            let mixed = [base.r, base.g, base.b]
+                .into_iter()
+                .zip(tints.deep)
+                .map(|(from, to)| mix(from, to, 0.25))
+                .collect::<Vec<_>>();
+            rgba([mixed[0], mixed[1], mixed[2]], alpha)
+        }
+        None => tint(base, alpha),
     }
 }
 
@@ -155,40 +296,122 @@ pub fn overlay_border() -> Hsla {
     white_at(0.42)
 }
 
-pub fn overlay_shadow() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow::new(px(0.), px(22.), tint(0x080e18, 0.46)).blur_radius(px(48.)),
-        inner_highlight(0.40),
-    ]
+/// The fill of a small count badge: the cover's deep tone, or slate; white text sits on it.
+pub fn badge() -> Hsla {
+    match tints() {
+        Some(tints) => rgba(tints.deep, 0.96),
+        None => solid(0x4b5c70),
+    }
 }
 
-/// The bright upper lip of a pane of glass.
-pub fn inner_highlight(alpha: f32) -> BoxShadow {
+/// The colour a pane casts: a deep blue-black, or the cover's deep tone when there is one.
+pub fn cast(alpha: f32) -> Hsla {
+    match tints() {
+        Some(tints) => rgba(tints.deep.map(|c| c * 0.35), alpha),
+        None => tint(0x0a1220, alpha),
+    }
+}
+
+/// One inset ring of light inside a pane's edge.
+fn lip(offset_y: f32, alpha: f32, blur: f32) -> BoxShadow {
     BoxShadow {
         color: white_at(alpha),
-        offset: point(px(0.), px(1.)),
-        blur_radius: px(0.),
+        offset: point(px(0.), px(offset_y)),
+        blur_radius: px(blur),
         spread_radius: px(0.),
         inset: true,
     }
 }
 
-pub fn panel_shadow() -> Vec<BoxShadow> {
+/// The rim of a thick piece of glass: a sharp specular lip on top, a faint one below, and
+/// light gathered along the whole edge.
+fn rim(strength: f32) -> Vec<BoxShadow> {
+    let side = |x: f32, alpha: f32| BoxShadow {
+        color: white_at(alpha * strength),
+        offset: point(px(x), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(0.),
+        inset: true,
+    };
     vec![
-        BoxShadow::new(px(0.), px(14.), tint(0x121c28, 0.18))
-            .blur_radius(px(30.))
-            .spread_radius(px(-8.)),
-        inner_highlight(0.28),
+        lip(1.5, 0.95 * strength, 0.),
+        lip(-1., 0.26 * strength, 0.),
+        // The light comes from the upper left: the left edge catches more of it.
+        side(1., 0.34),
+        side(-1., 0.12),
+        BoxShadow {
+            color: white_at(0.32 * strength),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(22.),
+            spread_radius: px(0.),
+            inset: true,
+        },
     ]
+}
+
+pub fn overlay_shadow() -> Vec<BoxShadow> {
+    let mut shadows = vec![
+        BoxShadow::new(px(0.), px(32.), cast(0.58)).blur_radius(px(68.)),
+        BoxShadow::new(px(0.), px(4.), cast(0.34)).blur_radius(px(10.)),
+    ];
+    shadows.extend(rim(0.9));
+    shadows
+}
+
+/// The dock of the player: a pane of glass that floats, or a flatter one while the full
+/// player is open.
+pub fn dock_shadow(floating: bool) -> Vec<BoxShadow> {
+    let mut shadows = vec![
+        BoxShadow::new(px(0.), px(16.), cast(0.34))
+            .blur_radius(px(34.))
+            .spread_radius(px(-6.)),
+    ];
+    shadows.extend(rim(if floating { 1. } else { 0.35 }));
+    shadows
+}
+
+/// The shadow of a cover tile: it falls straight down under the tile and does not reach into
+/// the gutters beside it, so a column of tiles leaves no grey band on the canvas.
+pub fn tile_shadow(lifted: bool) -> Vec<BoxShadow> {
+    let (offset, blur, alpha) = if lifted {
+        (14., 22., 0.34)
+    } else {
+        (8., 16., 0.26)
+    };
+    vec![
+        BoxShadow::new(px(0.), px(offset), cast(alpha))
+            .blur_radius(px(blur))
+            .spread_radius(px(-8.)),
+    ]
+}
+
+pub fn panel_shadow() -> Vec<BoxShadow> {
+    let mut shadows = vec![
+        // The pane's weight on the canvas, then the contact right under its edge.
+        // It must not reach further sideways than the narrowest gutter beside a pane: the page
+        // column clips it, and a clipped shadow shows as a hard edge.
+        BoxShadow::new(px(0.), px(16.), cast(0.42))
+            .blur_radius(px(18.))
+            .spread_radius(px(-12.)),
+        BoxShadow::new(px(0.), px(2.), cast(0.26)).blur_radius(px(7.)),
+    ];
+    shadows.extend(rim(0.8));
+    shadows
 }
 
 /// `.mio-glass-panel` / `.liquid-player-dock`: the lit gradient of a resting pane.
 pub fn panel_fill(strong: bool) -> Background {
-    let (top, bottom) = if strong { (0.25, 0.15) } else { (0.17, 0.11) };
+    let (top, bottom) = if strong { (0.32, 0.11) } else { (0.25, 0.08) };
     linear_gradient(
-        160.,
+        172.,
         linear_color_stop(white_at(top), 0.),
-        linear_color_stop(tint(0xd7e4f0, bottom), 1.),
+        linear_color_stop(
+            match tints() {
+                Some(tints) => rgba(tints.glass, bottom),
+                None => tint(0xd7e4f0, bottom),
+            },
+            1.,
+        ),
     )
     .color_space(ColorSpace::Srgb)
 }
@@ -305,6 +528,11 @@ fn paint_canvas(mode: Mode, accent: Option<[u8; 3]>) -> image::RgbaImage {
             ],
         ),
     };
+    // The cover colour, held to a depth the white text can sit on.
+    let wash = accent.map(|accent| {
+        let tints = Tints::of(accent);
+        (tints.deep.map(|c| c * 255.), tints.wash)
+    });
     image::RgbaImage::from_fn(CANVAS_WIDTH, CANVAS_HEIGHT, |x, y| {
         let u = (x as f32 + 0.5) / CANVAS_WIDTH as f32;
         let v = (y as f32 + 0.5) / CANVAS_HEIGHT as f32;
@@ -319,16 +547,16 @@ fn paint_canvas(mode: Mode, accent: Option<[u8; 3]>) -> image::RgbaImage {
                 break;
             }
         }
-        // A cover colour also washes the whole canvas a little, so a change is visible.
-        if let Some(accent) = accent {
-            blend(&mut pixel, accent.map(f32::from), 0.16);
-        }
         for blob in &blobs {
             let dx = (u - blob.centre.0) / blob.radius.0;
             let dy = (v - blob.centre.1) / blob.radius.1;
             if let Some((colour, alpha)) = sample(&blob.stops, (dx * dx + dy * dy).sqrt()) {
                 blend(&mut pixel, colour, alpha);
             }
+        }
+        // A cover colour washes the whole canvas, clouds included, so a change is plain to see.
+        if let Some((wash, strength)) = wash {
+            blend(&mut pixel, wash, strength);
         }
         // Half a step of ordered noise keeps the stretched gradient free of bands.
         let dither = ((x % 2 * 2 + y % 2 * 3) % 4) as f32 / 4. - 0.375;

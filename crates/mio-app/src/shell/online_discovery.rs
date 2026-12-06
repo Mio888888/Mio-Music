@@ -710,7 +710,7 @@ impl Mio {
             .size(px(width))
             .flex_shrink_0()
             .rounded(px(COVER_RADIUS))
-            .shadow(crate::skin::glass::panel_shadow())
+            .shadow(crate::skin::glass::tile_shadow(false))
             .child(
                 img(cover)
                     .size(px(width))
@@ -801,9 +801,9 @@ impl Mio {
         .size(px(width))
         .rounded(px(COVER_RADIUS))
         .overflow_hidden()
-        .shadow_md()
+        .shadow(crate::skin::glass::tile_shadow(false))
         .bg(color(mode, "--td-bg-color-secondarycontainer"))
-        .hover(|s| s.top(px(-4.)).shadow_lg())
+        .hover(|s| s.top(px(-4.)).shadow(crate::skin::glass::tile_shadow(true)))
         .child(
             img(cover)
                 .size_full()

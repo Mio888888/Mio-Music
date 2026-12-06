@@ -4,7 +4,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 mod dynamic_theme;
 pub mod glass;
@@ -205,7 +205,9 @@ impl RenderOnce for QueueCount {
             .w(width)
             .h(px(18.))
             .rounded(px(9.))
-            .bg(rgb(0xbbbbbb))
+            .bg(glass::badge())
+            .border_1()
+            .border_color(glass::glass_at(0.5))
             .font_family(".SystemUIFont")
             .font_features(features)
             .font_weight(FontWeight::NORMAL)
@@ -262,10 +264,13 @@ pub fn colored_playback_slider(
                         .h(px(4.))
                         .w_full()
                         .relative()
+                        .rounded(px(2.))
+                        // Over a cover's colour the brand colour is the glass's own, so the track
+                        // and the played part are drawn in the light of the thumb.
                         .bg(if palette.is_some() {
-                            transparent_black()
+                            thumb.opacity(0.28)
                         } else {
-                            color(mode, "--td-border-level-1-color")
+                            glass::glass_at(0.3)
                         })
                         .child(
                             div()
@@ -274,11 +279,12 @@ pub fn colored_playback_slider(
                                 .top_0()
                                 .h_full()
                                 .w(relative(percentage))
+                                .rounded(px(2.))
                                 .when(palette.is_some(), |fill| {
                                     fill.bg(linear_gradient(
                                         90.,
-                                        linear_color_stop(brand.opacity(0.2), 0.),
-                                        linear_color_stop(brand, 0.8),
+                                        linear_color_stop(thumb.opacity(0.55), 0.),
+                                        linear_color_stop(thumb, 0.85),
                                     )
                                     .color_space(ColorSpace::Srgb))
                                 })
@@ -360,6 +366,7 @@ pub fn edge_playback_slider(
     palette: Option<(Hsla, Hsla)>,
     width: f32,
     radius: f32,
+    breathe: bool,
 ) -> impl IntoElement {
     let mode = mode.into();
     let percentage = state.read(cx).percentage().end.clamp(0., 1.);
@@ -438,6 +445,36 @@ pub fn edge_playback_slider(
                         .w_full()
                         .relative()
                         .child(line)
+                        // The halo breathes behind the thumb while the song plays.
+                        .when(breathe, |track| {
+                            track.child(
+                                div()
+                                    .absolute()
+                                    .left(px(centre - 8.))
+                                    .top(px(dip - 6.))
+                                    .size(px(16.))
+                                    .rounded(px(13.))
+                                    .bg(thumb.opacity(0.))
+                                    .with_animation(
+                                        "progress-thumb-breath",
+                                        Animation::new(Duration::from_millis(2600))
+                                            .repeat()
+                                            .with_easing(|t| {
+                                                // 0 → 1 → 0, slow at both ends.
+                                                let t =
+                                                    if t < 0.5 { t * 2. } else { (1. - t) * 2. };
+                                                t * t * (3. - 2. * t)
+                                            }),
+                                        move |halo, amount| {
+                                            let grow = 10. * amount;
+                                            halo.left(px(centre - 8. - grow * 0.5))
+                                                .top(px(dip - 6. - grow * 0.5))
+                                                .size(px(16. + grow))
+                                                .bg(thumb.opacity(0.1 + 0.34 * (1. - amount)))
+                                        },
+                                    ),
+                            )
+                        })
                         .child(
                             div()
                                 .absolute()
@@ -476,7 +513,7 @@ pub fn volume_slider(
                 .w(px(4.))
                 .h_full()
                 .rounded(px(2.))
-                .bg(rgba(0xffffff71))
+                .bg(glass::glass_at(0.34))
                 .child(
                     div()
                         .absolute()
