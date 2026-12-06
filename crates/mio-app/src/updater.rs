@@ -78,12 +78,86 @@ fn target_keys() -> Vec<String> {
 }
 
 fn client() -> Result<reqwest::blocking::Client, String> {
+    client_for(Duration::from_secs(1800))
+}
+
+fn client_for(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(1800))
+        .timeout(timeout)
         .user_agent(format!("mio-music-gpui-updater/{}", current_version()))
         .build()
         .map_err(|e| e.to_string())
+}
+
+/// A GitHub accelerator: a public proxy that serves `prefix + the original https://github.com/…`
+/// address. An empty prefix is GitHub itself. They are third-party volunteers' services and come
+/// and go, so the download dialog measures them each time and the list is only a starting point
+/// (the same list sits in `website/assets/site-data.js`). The package is signed, so a mirror
+/// cannot hand over a tampered one: `verify` refuses it.
+pub struct Mirror {
+    pub name: &'static str,
+    pub prefix: &'static str,
+}
+
+pub const MIRRORS: [Mirror; 6] = [
+    Mirror {
+        name: "GitHub",
+        prefix: "",
+    },
+    Mirror {
+        name: "gh-proxy.com",
+        prefix: "https://gh-proxy.com/",
+    },
+    Mirror {
+        name: "ghfast.top",
+        prefix: "https://ghfast.top/",
+    },
+    Mirror {
+        name: "ghm.078465.xyz",
+        prefix: "https://ghm.078465.xyz/",
+    },
+    Mirror {
+        name: "gh.idayer.com",
+        prefix: "https://gh.idayer.com/",
+    },
+    Mirror {
+        name: "ghproxy.imciel.com",
+        prefix: "https://ghproxy.imciel.com/",
+    },
+];
+
+fn is_github(url: &str) -> bool {
+    ["https://github.com/", "https://raw.githubusercontent.com/"]
+        .iter()
+        .any(|host| url.starts_with(host))
+}
+
+/// `url` through the mirror; addresses that are not on GitHub are left alone.
+pub fn mirror_url(prefix: &str, url: &str) -> String {
+    if prefix.is_empty() || !is_github(url) {
+        url.to_owned()
+    } else {
+        format!("{prefix}{url}")
+    }
+}
+
+/// How long the mirror takes to start sending `url`, in milliseconds; `None` when it does not
+/// answer in time. One byte is asked for, so the test costs next to nothing.
+pub fn probe(url: &str, prefix: &str) -> Option<u64> {
+    let started = std::time::Instant::now();
+    let mut response = client_for(Duration::from_secs(8))
+        .ok()?
+        .get(mirror_url(prefix, url))
+        .header("Range", "bytes=0-0")
+        .send()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let mut first = [0u8; 1];
+    response.read(&mut first).ok()?;
+    Some((started.elapsed().as_millis() as u64).max(1))
 }
 
 /// The manifest address: the run-time variable, else the one compiled in.
@@ -110,17 +184,41 @@ pub fn check() -> Result<Option<Update>, String> {
     if url.scheme() != "https" && !cfg!(debug_assertions) {
         return Err("更新地址必须使用 HTTPS".into());
     }
-    let response = client()?
-        .get(url)
-        .header("Accept", "application/json")
-        .send()
-        .map_err(|e| format!("检查更新失败: {e}"))?;
-    if response.status().as_u16() == 204 {
-        return Ok(None);
+    // github.com is slow or unreachable from some networks: when it fails, the same manifest is
+    // asked for through the accelerators in turn.
+    let mut response = None;
+    let mut first_error = String::new();
+    for mirror in &MIRRORS {
+        let target = mirror_url(mirror.prefix, url.as_str());
+        if !mirror.prefix.is_empty() && target == url.as_str() {
+            break;
+        }
+        match client_for(Duration::from_secs(20))?
+            .get(&target)
+            .header("Accept", "application/json")
+            .send()
+        {
+            Ok(found) if found.status().is_success() || found.status().as_u16() == 204 => {
+                response = Some(found);
+                break;
+            }
+            Ok(found) if mirror.prefix.is_empty() && found.status().is_client_error() => {
+                // GitHub answered and said no: a mirror would only repeat that.
+                return Err(format!("更新服务返回 HTTP {}", found.status().as_u16()));
+            }
+            Ok(found) => {
+                if first_error.is_empty() {
+                    first_error = format!("更新服务返回 HTTP {}", found.status().as_u16());
+                }
+            }
+            Err(error) => {
+                if first_error.is_empty() {
+                    first_error = format!("检查更新失败: {error}");
+                }
+            }
+        }
     }
-    if !response.status().is_success() {
-        return Err(format!("更新服务返回 HTTP {}", response.status().as_u16()));
-    }
+    let response = response.ok_or(first_error)?;
     let mut body = Vec::new();
     response
         .take(2 * 1024 * 1024)
@@ -165,13 +263,15 @@ pub fn check() -> Result<Option<Update>, String> {
     }))
 }
 
-/// Downloads the package and checks its signature; `progress(received, total)` is called per
+/// Downloads the package (through the mirror, when a prefix is given) and checks its signature; `progress(received, total)` is called per
 /// chunk.
 pub fn download(
     update: &Update,
+    mirror_prefix: &str,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<Vec<u8>, String> {
-    let url = reqwest::Url::parse(&update.url).map_err(|e| format!("下载地址无效: {e}"))?;
+    let url = reqwest::Url::parse(&mirror_url(mirror_prefix, &update.url))
+        .map_err(|e| format!("下载地址无效: {e}"))?;
     if url.scheme() != "https" && !cfg!(debug_assertions) {
         return Err("下载地址必须使用 HTTPS".into());
     }

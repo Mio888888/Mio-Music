@@ -19,7 +19,7 @@ website/
 │     ├─ playback-plugin.html 音源插件
 │     └─ publishing.html     调试与发布
 ├─ assets/
-│  ├─ site.css, site-*.js    首页样式、翻译数据、交互与下载逻辑
+│  ├─ site.css, site-*.js    首页样式、翻译数据、交互、下载逻辑与下载线路选择（site-mirrors.js）
 │  ├─ docs.css, docs.js      文档页的样式与外壳（页头、侧栏、目录、翻页）
 │  ├─ vendor/                Tailwind 运行时、本地图标子集、字体
 │  └─ screenshots/
@@ -71,3 +71,7 @@ https://mio888888.github.io/Mio-Music/
 首页截图轮播的图片位于 `assets/screenshots/`，目前 6 个图位都用 `home.png` 占位。换成真实截图时，把图片放入该目录并更新 `index.html` 中对应的 `<img src="./assets/screenshots/...">` 即可。六个图位依次是：播放主界面、Apple Music 风格动态歌词、10 段均衡器与音效、频谱可视化、下载管理、插件管理。
 
 首页的版本、功能范围与合规说明应随仓库根目录的 `README.md` 一起维护，避免官网与实际应用能力脱节。
+
+## 下载线路（GitHub 加速）
+
+点击安装包下载时会弹出“选择下载线路”，对 GitHub 直连和几个加速地址测速并默认选最快的。地址列表是 `assets/site-data.js` 里的 `githubMirrors`，桌面端应用内更新用的是同一份（`crates/mio-app/src/updater.rs` 的 `MIRRORS`），改一处记得改另一处。它们是第三方公益代理，会失效：失效时直接删改列表项，选择逻辑不用动。应用内更新包带签名校验，经加速地址下载同样安全；网页下载没有这层校验，弹窗里已提示。

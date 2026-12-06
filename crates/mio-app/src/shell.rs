@@ -102,6 +102,7 @@ mod sources_page;
 mod storage_settings;
 mod tag_settings;
 mod tray_panel;
+mod update_mirror;
 mod update_settings;
 mod welcome_page;
 

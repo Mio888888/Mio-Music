@@ -17,6 +17,19 @@ var latestJsonUrls = [
   'https://cdn.jsdelivr.net/gh/Mio888888/Mio-Music@main/latest.json',
   'https://raw.githubusercontent.com/Mio888888/Mio-Music/main/latest.json'
 ];
+// GitHub 加速地址：在原始 github.com 链接前加前缀即可下载（前缀 + 完整原始链接）。
+// 都是第三方公益代理，随时可能失效，所以下载前会让访问者现场测速并挑最快的；
+// 失效的只需在这里删改，不影响其他逻辑。空前缀表示直连 GitHub。
+var githubMirrors = [
+  { id: 'direct', name: 'GitHub 直连', nameEn: 'GitHub direct', prefix: '' },
+  { id: 'gh-proxy', name: 'gh-proxy.com', prefix: 'https://gh-proxy.com/' },
+  { id: 'ghfast', name: 'ghfast.top', prefix: 'https://ghfast.top/' },
+  { id: 'ghm', name: 'ghm.078465.xyz', prefix: 'https://ghm.078465.xyz/' },
+  { id: 'idayer', name: 'gh.idayer.com', prefix: 'https://gh.idayer.com/' },
+  { id: 'imciel', name: 'ghproxy.imciel.com', prefix: 'https://ghproxy.imciel.com/' }
+];
+// 测速用的小文件（约 7 KB），和安装包走同一条 github.com 通道。
+var mirrorProbeUrl = 'https://github.com/Mio888888/Mio-Music/releases/latest/download/latest.json';
 var latestReleaseApi = 'https://api.github.com/repos/Mio888888/Mio-Music/releases/latest';
 var osLabels = { mac: 'macOS', windows: 'Windows', linux: 'Linux', unknown: '未知系统' };
 var platformPriority = {

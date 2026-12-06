@@ -21,7 +21,7 @@ pub(super) enum UpdateStatus {
 #[derive(Default)]
 pub(super) struct UpdateUi {
     status: UpdateStatus,
-    update: Option<Update>,
+    pub(super) update: Option<Update>,
     error: String,
     received: u64,
     total: u64,
@@ -82,7 +82,7 @@ impl Mio {
     }
 
     /// `downloadAndInstall`: download with progress, check the signature, install.
-    fn download_and_install(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn download_and_install(&mut self, mirror_prefix: String, cx: &mut Context<Self>) {
         let Some(update) = self.update_ui.update.clone() else {
             return;
         };
@@ -94,7 +94,7 @@ impl Mio {
         let progress = Arc::new(Mutex::new((0u64, 0u64)));
         let reporter = progress.clone();
         let task = cx.background_executor().spawn(async move {
-            let bytes = updater::download(&update, move |received, total| {
+            let bytes = updater::download(&update, &mirror_prefix, move |received, total| {
                 if let Ok(mut p) = reporter.lock() {
                     *p = (received, total.unwrap_or(0));
                 }
@@ -302,9 +302,9 @@ impl Mio {
                                 Button::new("update-install")
                                     .label(self.t("settings.about.downloadAndInstall"))
                                     .primary()
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.download_and_install(cx)),
-                                    ),
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_update_mirrors(window, cx)
+                                    })),
                             )
                             .child(
                                 Button::new("update-later")
