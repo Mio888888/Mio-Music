@@ -2153,6 +2153,36 @@ impl Mio {
                     bar
                 }
             })
+            // Over the full player the ribbons' lower half shows faintly through the glass.
+            .when_some(
+                self.ribbons().filter(|_| self.full_player_open),
+                |bar, ribbons| {
+                    let alpha = 0.22 * self.player_motion.visibility.clamp(0., 1.);
+                    bar.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                window.with_content_mask(
+                                    Some(ContentMask { bounds }),
+                                    |window| {
+                                        // The ribbons span the window from its left edge and
+                                        // sway about the bar's top edge.
+                                        ribbons.paint(
+                                            window,
+                                            px(0.),
+                                            bounds.origin.y,
+                                            f32::from(window.viewport_size().width),
+                                            alpha,
+                                        );
+                                    },
+                                );
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                },
+            )
             .child(
                 div()
                     .absolute()
