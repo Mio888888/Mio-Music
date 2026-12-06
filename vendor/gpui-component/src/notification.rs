@@ -27,10 +27,10 @@ use crate::{
     v_flex,
 };
 
-const NOTIFICATION_TRANSITION_DURATION: Duration = Duration::from_millis(400);
+const NOTIFICATION_TRANSITION_DURATION: Duration = Duration::from_millis(420);
 const NOTIFICATION_EXIT_DURATION: Duration = Duration::from_millis(200);
-const NOTIFICATION_TRANSITION_OFFSET: Pixels = px(96.);
-const DEFAULT_NOTIFICATION_WIDTH: Pixels = px(382.);
+const NOTIFICATION_TRANSITION_OFFSET: Pixels = px(28.);
+const DEFAULT_NOTIFICATION_WIDTH: Pixels = px(340.);
 const NOTIFICATION_ADVANCE_INTERVAL: Duration = Duration::from_millis(50);
 struct DismissRequest;
 
@@ -416,7 +416,12 @@ impl Render for Notification {
             None => self.icon.clone(),
             Some(type_) => Some(type_.icon(cx)),
         };
-        let has_icon = icon.is_some();
+        let accent = self.type_.map(|type_| match type_ {
+            NotificationType::Info => cx.theme().info,
+            NotificationType::Success => cx.theme().success,
+            NotificationType::Warning => cx.theme().warning,
+            NotificationType::Error => cx.theme().danger,
+        });
         let placement = self.placement.unwrap_or(cx.theme().notification.placement);
 
         BaseToast::new("notification")
@@ -426,28 +431,41 @@ impl Render for Notification {
             .occlude()
             .relative()
             .w_full()
+            .items_center()
             .border_1()
-            .border_color(cx.theme().border)
+            // A hairline in the colour of the kind of message, so it reads at a glance.
+            .border_color(accent.map(|c| c.opacity(0.45)).unwrap_or(cx.theme().border))
             .bg(cx.theme().tokens.popover)
-            .rounded(cx.theme().radius_lg)
+            .rounded(px(20.))
             .shadow(toast_shadow(1.))
-            .py_3p5()
-            .px_4()
-            .gap_3()
+            .py_2p5()
+            .pl_3p5()
+            .pr_4()
+            .gap_2p5()
             .refine_style(&self.style)
             .when_some(icon, |this, icon| {
-                this.child(div().absolute().top(px(18.)).left_4().child(icon))
+                // The glyph sits on a soft disc of its own colour.
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .when_some(accent, |disc, c| disc.bg(c.opacity(0.16)))
+                        .child(icon),
+                )
             })
             .child(
                 v_flex()
                     .flex_1()
                     .overflow_hidden()
-                    .when(has_icon, |this| this.pl_6())
                     .when_some(self.title.clone(), |this, title| {
                         this.child(div().text_sm().font_semibold().child(title))
                     })
                     .when_some(self.message.clone(), |this, message| {
-                        this.child(div().text_sm().child(message))
+                        this.child(div().text_sm().font_medium().child(message))
                     })
                     .when_some(content, |this, content| this.child(content)),
             )
@@ -455,8 +473,8 @@ impl Render for Notification {
             .child(
                 div()
                     .absolute()
-                    .top_1()
-                    .right_1()
+                    .top(px(10.))
+                    .right_2()
                     .invisible()
                     .group_hover("", |this| this.visible())
                     .child(
@@ -488,7 +506,12 @@ impl Render for Notification {
                 } else {
                     NOTIFICATION_TRANSITION_DURATION
                 })
-                .with_easing(cubic_bezier(0.25, 0.1, 0.25, 1.)),
+                .with_easing(cubic_bezier(
+                    if closing { 0.4 } else { 0.34 },
+                    if closing { 0. } else { 1.5 },
+                    if closing { 1. } else { 0.64 },
+                    1.,
+                )),
                 move |this, delta| {
                     if closing {
                         let opacity = 1. - delta;
@@ -515,7 +538,7 @@ impl Render for Notification {
                             }
                             _ => px(0.),
                         };
-                        let opacity = delta;
+                        let opacity = delta.clamp(0., 1.);
                         // GPUI paints a drop shadow *under* the card and has no
                         // group compositing, so a card that is still translucent
                         // does not hide its own shadow and it shows through as a
@@ -535,7 +558,7 @@ impl Render for Notification {
 /// The settings for notifications.
 #[derive(Debug, Clone)]
 pub struct NotificationSettings {
-    /// The placement of the notifications, default: [`Anchor::TopRight`]
+    /// The placement of the notifications, default: [`Anchor::TopCenter`]
     ///
     /// A single notification can override this with [`Notification::placement`].
     pub placement: Anchor,
@@ -543,7 +566,7 @@ pub struct NotificationSettings {
     pub margins: Edges<Pixels>,
     /// The maximum number of notifications to show at once, default: 10
     pub max_items: usize,
-    /// The width of the notifications, default: 382px
+    /// The width of the notifications, default: 340px
     pub width: Pixels,
     /// Where notifications are delivered, default: [`NotificationDelivery::InApp`]
     ///
@@ -555,7 +578,7 @@ impl Default for NotificationSettings {
     fn default() -> Self {
         let offset = px(16.);
         Self {
-            placement: Anchor::TopRight,
+            placement: Anchor::TopCenter,
             margins: Edges {
                 top: TITLE_BAR_HEIGHT + offset, // avoid overlap with title bar
                 right: offset,
@@ -865,11 +888,18 @@ impl NotificationList {
             self.autohide_ids.remove(&id);
         }
 
+        // A new toast replaces the ones still showing, so quick changes never leave a ghost
+        // card peeking out from behind the latest one.
+        for old in self.notifications.dismiss_all(cx.background_executor().now()) {
+            if let Some(note) = self.notifications.get(&old) {
+                note.update(cx, |note, cx| note.begin_close(cx));
+            }
+        }
         self.notifications.push(
             id,
             notification,
             ToastOptions {
-                timeout: autohide.then_some(Duration::from_secs(5)),
+                timeout: autohide.then_some(Duration::from_millis(3200)),
             },
             cx.background_executor().now(),
         );
