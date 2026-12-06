@@ -16,12 +16,18 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [profile.dev]
-debug = 1
+# File and line numbers for backtraces, without the variable and type information that
+# makes up most of the size of the objects kept in `target/`.
+debug = "line-tables-only"
 
 # Dependencies (GPUI Fast, the audio decoders, the spectrum FFT) are optimised in
 # development builds too, so the app stays smooth when run from `cargo run`.
+# They carry no debug info, and the vendored ones, which Cargo would otherwise build
+# incrementally as path crates, keep no incremental cache.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
+incremental = false
 
 [profile.release]
 lto = "thin"

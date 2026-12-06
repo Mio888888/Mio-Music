@@ -29,6 +29,14 @@ jobs:
       - name: macOS native dependencies
         if: runner.os == 'macOS'
         run: brew install dav1d pkgconf
+      # `dav1d-sys` records the Cellar path of the dav1d it found; see build.yml.
+      - name: Read dav1d version
+        if: runner.os == 'macOS'
+        id: dav1d
+        run: echo "version=$(brew list --versions dav1d | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: dav1d-${{ steps.dav1d.outputs.version }}
       - name: Windows native dependencies
         if: runner.os == 'Windows'
         shell: pwsh
