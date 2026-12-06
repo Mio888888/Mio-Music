@@ -8,7 +8,28 @@ pub(super) struct LayoutCache(
     Rc<RefCell<Option<(u32, u32, SharedString, u32, TextAlign, Rc<Layout>)>>>,
 );
 
+/// What the heights of the lyric rows depend on; while it is unchanged a row far outside the
+/// viewport can stand in as an empty box of its last measured height.
+#[derive(Clone, PartialEq)]
+pub(super) struct CullKey {
+    pub revision: u64,
+    pub width: u32,
+    pub font_size: u32,
+    pub weight: u32,
+    pub family: SharedString,
+    pub playing: bool,
+    pub left_panel: bool,
+}
+#[derive(Default)]
+struct Cull {
+    key: Option<CullKey>,
+    /// Empty until the frame after every row was built with `key`.
+    heights: Vec<f32>,
+    built: Vec<bool>,
+}
+
 pub(super) struct Motion {
+    cull: Cull,
     pub visible: bool,
     #[cfg(feature = "parity")]
     pub delivery_lag: f64,
@@ -16,6 +37,9 @@ pub(super) struct Motion {
     trace: Option<(std::path::PathBuf, Instant, Vec<[f64; 7]>)>,
     pub geometry: Rc<Cell<Option<(Bounds<Pixels>, Option<Bounds<Pixels>>, Point<Pixels>)>>>,
     pub lines: Vec<Arc<Line>>,
+    /// Row element ids and accessible names, built once per lyric set instead of every frame.
+    pub ids: Vec<SharedString>,
+    pub labels: Vec<SharedString>,
     pub groups: Rc<[usize]>,
     pub sublines: Vec<[Option<Arc<Line>>; 2]>,
     pub layouts: Vec<[LayoutCache; 3]>,
@@ -40,6 +64,7 @@ pub(super) struct Motion {
 impl Default for Motion {
     fn default() -> Self {
         Self {
+            cull: Cull::default(),
             visible: false,
             #[cfg(feature = "parity")]
             delivery_lag: 0.,
@@ -48,6 +73,8 @@ impl Default for Motion {
                 .map(|p| (p.into(), Instant::now(), Vec::new())),
             geometry: Default::default(),
             lines: Vec::new(),
+            ids: Vec::new(),
+            labels: Vec::new(),
             groups: Rc::default(),
             sublines: Vec::new(),
             layouts: Vec::new(),
@@ -116,6 +143,13 @@ impl Motion {
         self.scale_frame = now;
         if self.cache_revision != revision || self.lines.len() != lines.len() {
             self.lines = lines.iter().cloned().map(Arc::new).collect();
+            self.ids = (0..lines.len())
+                .map(|i| SharedString::from(format!("lyric-line-{i}")))
+                .collect();
+            self.labels = lines
+                .iter()
+                .map(|line| SharedString::from(line.text.clone()))
+                .collect();
             self.groups = lines
                 .iter()
                 .enumerate()
@@ -151,6 +185,65 @@ impl Motion {
                 .map(|_| RowMotion::default())
                 .collect();
         }
+    }
+    /// Which rows may be replaced by an empty box of the returned height this frame: those
+    /// more than `margin` away from the viewport. Heights come from the previous frame's layout
+    /// of rows that were really built, and only while nothing that shapes them has changed;
+    /// the frame after a change builds every row again.
+    pub fn cull_plan(
+        &mut self,
+        key: CullKey,
+        scroll: &ScrollHandle,
+        top: f32,
+        keep: impl Fn(usize) -> bool,
+    ) -> Vec<Option<f32>> {
+        let groups = self.groups.len();
+        let cull = &mut self.cull;
+        let unchanged = cull.key.as_ref() == Some(&key) && cull.built.len() == groups;
+        let all_built = |cull: &mut Cull| {
+            cull.built.clear();
+            cull.built.resize(groups, true);
+        };
+        if !unchanged {
+            cull.key = Some(key);
+            cull.heights.clear();
+            all_built(cull);
+            return vec![None; groups];
+        }
+        if cull.heights.len() != groups {
+            // The previous frame built every row: measure them all.
+            let measured: Option<Vec<f32>> = (0..groups)
+                .map(|g| scroll.bounds_for_item(g).map(|b| f32::from(b.size.height)))
+                .collect();
+            let Some(measured) = measured else {
+                return vec![None; groups];
+            };
+            cull.heights = measured;
+        } else {
+            for g in 0..groups {
+                if cull.built[g]
+                    && let Some(bounds) = scroll.bounds_for_item(g)
+                {
+                    cull.heights[g] = f32::from(bounds.size.height);
+                }
+            }
+        }
+        let view = f32::from(scroll.bounds().size.height);
+        let margin = view.max(400.);
+        let from = -f32::from(scroll.offset().y) - margin;
+        let to = from + view + 2. * margin;
+        let mut y = top;
+        let plan: Vec<Option<f32>> = (0..groups)
+            .map(|g| {
+                let (row_top, height) = (y, cull.heights[g]);
+                y += height;
+                (!keep(g) && (row_top + height < from || row_top > to)).then_some(height)
+            })
+            .collect();
+        for (built, planned) in cull.built.iter_mut().zip(&plan) {
+            *built = planned.is_none();
+        }
+        plan
     }
     pub fn scale(&mut self, index: usize, current: bool, enabled: bool, playing: bool) -> f32 {
         let target = if !enabled || !playing || current {

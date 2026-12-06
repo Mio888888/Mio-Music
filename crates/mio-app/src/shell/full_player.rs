@@ -467,6 +467,21 @@ impl Mio {
                 weight: FontWeight(weight),
                 ..Font::default()
             };
+            let view_height = f32::from(self.lyric_scroll.bounds().size.height);
+            let culled = self.lyric_motion.cull_plan(
+                player_lyrics::CullKey {
+                    revision: self.lyrics_revision,
+                    width: f32::from(self.lyric_scroll.bounds().size.width).to_bits(),
+                    font_size: font_size.to_bits(),
+                    weight: weight.to_bits(),
+                    family: font.family.clone(),
+                    playing,
+                    left_panel: self.show_left_panel,
+                },
+                &self.lyric_scroll,
+                view_height.max(400.) * align_position,
+                |g| g.abs_diff(anchor) <= 4 || gap.is_some_and(|(gap, _, _)| gap == g),
+            );
             let mut rows = Vec::new();
             let mut row_delay = 0.;
             let mut delay_step = 0.05;
@@ -483,6 +498,11 @@ impl Mio {
                     }
                 }
                 let mut row = div().w_full().flex_col();
+                // Far from the viewport the row is only an empty box of its measured height.
+                let culled_height = culled[group];
+                if let Some(height) = culled_height {
+                    row = row.h(px(height));
+                }
                 if let Some((g, end, start)) = gap
                     && g == group
                 {
@@ -514,6 +534,9 @@ impl Mio {
                         .map(|start| ((start as f64 - offset as f64) / 1000.).max(0.));
                     let scale = self.lyric_motion.scale(i, current, motion, playing);
                     let mask_alpha = self.lyric_motion.mask_alpha(i, scale, current, motion);
+                    if culled_height.is_some() {
+                        continue;
+                    }
                     let blur = if self.blur_lyrics && !manual && !current && synced {
                         (1. + group.abs_diff(anchor) as f32 + if group < anchor { 1. } else { 0. })
                             .mul_add(if viewport_width <= 1024. { 0.8 } else { 1. }, 0.)
@@ -545,23 +568,22 @@ impl Mio {
                         align,
                         edge: Cell::new(1.),
                     };
-                    let mut button =
-                        gpui_kit::base::Button::new(SharedString::from(format!("lyric-line-{i}")))
-                            .accessibility_label(line.text.clone())
-                            .relative()
-                            .top(px(row_offset))
-                            .w_full()
-                            .py(px(size * 0.5))
-                            .px(px(if viewport_width <= 500. {
-                                20.
-                            } else {
-                                font_size
-                            }))
-                            .flex_col()
-                            .gap(px(4.))
-                            .items_start()
-                            .hover(|button| button.bg(white().opacity(0.05)).rounded(px(8.)))
-                            .child(text);
+                    let mut button = gpui_kit::base::Button::new(self.lyric_motion.ids[i].clone())
+                        .accessibility_label(self.lyric_motion.labels[i].clone())
+                        .relative()
+                        .top(px(row_offset))
+                        .w_full()
+                        .py(px(size * 0.5))
+                        .px(px(if viewport_width <= 500. {
+                            20.
+                        } else {
+                            font_size
+                        }))
+                        .flex_col()
+                        .gap(px(4.))
+                        .items_start()
+                        .hover(|button| button.bg(white().opacity(0.05)).rounded(px(8.)))
+                        .child(text);
                     for (kind, sub) in self.lyric_motion.sublines[i]
                         .iter()
                         .enumerate()

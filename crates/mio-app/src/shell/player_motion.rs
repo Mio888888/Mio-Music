@@ -373,15 +373,35 @@ fn rotate_pixels(
                 );
                 let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
                 let at = |x: usize, y: usize| (y * source_width + x) * 4;
-                let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
-                // RGBA in, BGRA out for GPUI's frame format.
-                for (out, channel) in [2, 1, 0, 3].into_iter().enumerate() {
-                    let top =
-                        input[a + channel] as f32 * (1. - fx) + input[b + channel] as f32 * fx;
-                    let bottom =
-                        input[c + channel] as f32 * (1. - fx) + input[d + channel] as f32 * fx;
-                    pixel[out] = (top * (1. - fy) + bottom * fy).round() as u8;
+                let load = |at: usize| -> [f32; 4] {
+                    let texel = &input[at..at + 4];
+                    [
+                        texel[0] as f32,
+                        texel[1] as f32,
+                        texel[2] as f32,
+                        texel[3] as f32,
+                    ]
+                };
+                let (a, b, c, d) = (
+                    load(at(x0, y0)),
+                    load(at(x1, y0)),
+                    load(at(x0, y1)),
+                    load(at(x1, y1)),
+                );
+                // The same arithmetic per channel as before, laid out as one 4-lane vector
+                // so the compiler can vectorise it; RGBA in, BGRA out for GPUI's frame.
+                let mut mixed = [0f32; 4];
+                for lane in 0..4 {
+                    let top = a[lane] * (1. - fx) + b[lane] * fx;
+                    let bottom = c[lane] * (1. - fx) + d[lane] * fx;
+                    mixed[lane] = top * (1. - fy) + bottom * fy;
                 }
+                *pixel = [
+                    mixed[2].round() as u8,
+                    mixed[1].round() as u8,
+                    mixed[0].round() as u8,
+                    mixed[3].round() as u8,
+                ];
             }
         }
     }
