@@ -279,7 +279,22 @@ pub struct Mio {
 impl Mio {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::new_in(Storage::application(), window, cx);
-        this.navigation.push(Page::Welcome);
+        // The splash plays on the first launch only; an existing data folder (an update from an
+        // older version) counts as already seen.
+        let seen = this.store.as_ref().is_some_and(|store| {
+            store.load::<bool>(WELCOME_SEEN_FILE).ok().flatten().is_some()
+                || store.load::<Preferences>("preferences.json").ok().flatten().is_some()
+        });
+        if seen {
+            this.ensure_online_discovery(cx);
+        } else {
+            this.navigation.push(Page::Welcome);
+            if let Some(store) = &this.store
+                && store.save(WELCOME_SEEN_FILE, &true).is_err()
+            {
+                eprintln!("Unable to record the first launch");
+            }
+        }
         this.start_tray(window, cx);
         this.start_hotkeys(window, cx);
         // Like the original's player on mount: the saved equalizer and balance go to the audio.
@@ -3005,6 +3020,7 @@ mod tests {
 }
 
 const THEME_COLOR_FILE: &str = "theme-color.json";
+const WELCOME_SEEN_FILE: &str = "welcome-seen.json";
 
 /// The saved theme colour of the desktop app.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
