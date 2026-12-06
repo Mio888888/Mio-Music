@@ -58,6 +58,10 @@ pub struct StoredListPlugin {
     /// interface language; empty falls back to `name`.
     #[serde(default)]
     pub display_name: String,
+    /// The logo the script declares for its source: an image address, a PNG data URI or a
+    /// few characters of text; empty when it declares none.
+    #[serde(default)]
+    pub icon: String,
     pub sources: Vec<StoredSource>,
     pub enabled: bool,
     #[serde(default)]
@@ -105,6 +109,9 @@ impl StoredListPlugin {
 #[derive(Default, Serialize, Deserialize)]
 struct Registry {
     plugins: Vec<StoredListPlugin>,
+    /// Bundled plugins the user uninstalled, by name: startup does not put them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
 }
 
 impl Registry {
@@ -165,6 +172,11 @@ fn describe(plugin: &ListPlugin, id: String, code: String, enabled: bool) -> Sto
         author: plugin.author.clone(),
         description: plugin.description.clone(),
         display_name: plugin.display_name.clone(),
+        icon: plugin
+            .sources
+            .iter()
+            .find_map(|s| s.icon.clone())
+            .unwrap_or_default(),
         sources: plugin
             .sources
             .iter()
@@ -270,6 +282,7 @@ fn relocalize(registry: &mut Registry) -> bool {
         let text = |s: &StoredListPlugin| {
             serde_json::to_value((
                 &s.display_name,
+                &s.icon,
                 &s.description,
                 &s.sources,
                 &s.config_schema,
@@ -277,6 +290,7 @@ fn relocalize(registry: &mut Registry) -> bool {
         };
         if text(stored).ok() != text(&next).ok() {
             stored.display_name = next.display_name;
+            stored.icon = next.icon;
             stored.description = next.description;
             stored.sources = next.sources;
             stored.config_schema = next.config_schema;
@@ -299,7 +313,7 @@ pub fn apply_language(store: &Storage, english: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds the bundled plugins that are missing and updates older copies, keeping each one's
+/// Adds the bundled plugins that are missing (unless uninstalled) and updates older copies, keeping each one's
 /// configuration and enabled state. Returns whether the registry changed.
 fn seed_bundled(registry: &mut Registry) -> bool {
     let mut changed = false;
@@ -320,7 +334,7 @@ fn seed_bundled(registry: &mut Registry) -> bool {
                 changed = true;
             }
             Some(_) => {}
-            None if !full => {
+            None if !full && !registry.removed.contains(&plugin.name) => {
                 let id = uuid::Uuid::new_v4().to_string();
                 registry
                     .plugins
@@ -466,6 +480,7 @@ pub fn install(store: &Storage, code: String) -> Result<StoredListPlugin, String
     let plugin = ListPlugin::load(code.clone())?;
     let _gate = GATE.lock().map_err(|_| "列表插件不可用")?;
     let mut registry = Registry::read(store)?;
+    registry.removed.retain(|name| name != &plugin.name);
     let stored = match registry.plugins.iter_mut().find(|p| p.name == plugin.name) {
         Some(existing) => {
             replace(existing, &plugin, code, true);
@@ -499,17 +514,22 @@ pub fn set_enabled(store: &Storage, id: &str, enabled: bool) -> Result<(), Strin
     Ok(())
 }
 
+/// Removes a plugin with its configuration. A bundled one stays away until it is installed
+/// again.
 pub fn uninstall(store: &Storage, id: &str) -> Result<(), String> {
     let _gate = GATE.lock().map_err(|_| "列表插件不可用")?;
     let mut registry = Registry::read(store)?;
-    refuse_bundled(
-        registry
-            .plugins
-            .iter()
-            .find(|p| p.id == id)
-            .ok_or("列表插件不存在")?,
-    )?;
+    let name = registry
+        .plugins
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("列表插件不存在")?
+        .name
+        .clone();
     registry.plugins.retain(|p| p.id != id);
+    if crate::plugin_catalog::is_bundled(&name) && !registry.removed.contains(&name) {
+        registry.removed.push(name);
+    }
     registry.save(store)?;
     mio_music_sdk::unregister_plugin(id);
     Ok(())
@@ -665,6 +685,7 @@ pub fn prepare_change(store: &Storage, change: Change) -> Result<PreparedChange,
                 return Err("列表插件文件无效或超限".into());
             }
             let plugin = ListPlugin::load(code.clone())?;
+            registry.removed.retain(|name| name != &plugin.name);
             if let Some(existing) = registry.plugins.iter_mut().find(|p| p.name == plugin.name) {
                 replace(existing, &plugin, code, true);
             } else {

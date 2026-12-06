@@ -20,7 +20,7 @@ pub struct Bundled {
 }
 
 /// A `@key value` line of the script's header comment.
-fn header(script: &str, key: &str) -> String {
+pub(crate) fn header(script: &str, key: &str) -> String {
     let tag = format!("@{key} ");
     script
         .lines()

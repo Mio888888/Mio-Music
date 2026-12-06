@@ -16,6 +16,7 @@ pub mod http;
 pub mod i18n;
 pub mod image_cache;
 pub mod library;
+pub mod list_plugin_sources;
 pub mod list_plugins;
 pub mod local_music;
 pub mod lyric_style;
