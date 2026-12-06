@@ -445,10 +445,16 @@ impl Mio {
             Some(session) if session.is_online_session() => (None, Some(session)),
             other => (other, None),
         };
-        let preferences = store
+        let mut preferences = store
             .as_ref()
             .and_then(|s| s.load::<Preferences>("preferences.json").ok().flatten())
             .unwrap_or_default();
+        // Older versions had the settings page switch `app.audio_visualizer`, which the player
+        // never read. Honour an "off" saved there once, then hand the choice to the real flag.
+        if !preferences.app.audio_visualizer {
+            preferences.audio_visualization = false;
+            preferences.app.audio_visualizer = true;
+        }
         let background_config = preferences.background.validated();
         let (background_controls, background_subscriptions) = background_settings::Controls::new(
             background_config,

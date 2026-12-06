@@ -343,7 +343,7 @@ fn apply_stores(preferences: &mut Preferences, play: Option<&Value>, user: Optio
             preferences.app.bg_playing = v;
         }
         if let Some(v) = flag(play, "isAudioVisualizer") {
-            preferences.app.audio_visualizer = v;
+            preferences.audio_visualization = v;
         }
         if let Some(v) = flag(play, "showLeftPanel") {
             preferences.show_left_panel = v;

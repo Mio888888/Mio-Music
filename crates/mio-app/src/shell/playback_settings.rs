@@ -403,6 +403,13 @@ impl Mio {
             app.jump_lyric,
             |mio, v| mio.app_settings.jump_lyric = v,
         ))
+        .child(item(
+            "perf-visualizer",
+            "settings.playback.audioVisualizer",
+            "settings.playback.audioVisualizerDesc",
+            self.audio_visualization,
+            |mio, v| mio.audio_visualization = v,
+        ))
     }
 }
 
