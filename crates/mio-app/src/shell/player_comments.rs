@@ -414,6 +414,7 @@ impl Mio {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(px(crate::platform::corner()))
             .bg(black().opacity(0.4))
             .on_mouse_down(
                 MouseButton::Left,

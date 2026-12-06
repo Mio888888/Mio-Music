@@ -447,6 +447,8 @@ impl gpui_base::RootPlugin for WindowState {
             &gpui::StyleRefinement::default()
                 .font_family(cx.theme().font_family.clone())
                 .bg(cx.theme().tokens.background)
+                // Square unless the application draws the window's corners itself.
+                .rounded(crate::window_border::window_corner())
                 .text_color(cx.theme().foreground),
         );
     }

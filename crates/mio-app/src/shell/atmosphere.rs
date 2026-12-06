@@ -11,7 +11,6 @@ use std::{
 
 /// 20 frames a second: the drift is slow, and every frame redraws the window.
 const FRAME: Duration = Duration::from_millis(50);
-const CORNER: f32 = 20.;
 const CLOUD: u32 = 96;
 
 type Key = (Mode, Option<[u8; 3]>);
@@ -22,6 +21,7 @@ pub(super) struct Atmosphere {
     key: Key,
     playing: bool,
     covered: bool,
+    corner: f32,
     phase: f32,
     drift: f32,
     stepped: Instant,
@@ -110,6 +110,7 @@ impl Atmosphere {
             key: (mode, None),
             playing: false,
             covered: false,
+            corner: crate::platform::corner(),
             phase: 0.,
             drift: 0.,
             stepped: Instant::now(),
@@ -149,7 +150,9 @@ impl Atmosphere {
     ) {
         let key = (mode, accent);
         self.covered = covered;
-        if self.key != key || self.playing != playing {
+        let corner = crate::platform::corner();
+        if self.key != key || self.playing != playing || self.corner != corner {
+            self.corner = corner;
             self.key = key;
             self.playing = playing;
             cx.notify();
@@ -157,7 +160,7 @@ impl Atmosphere {
     }
 }
 
-fn waves(phase: f32, energy: f32, playing: bool) -> impl IntoElement {
+fn waves(phase: f32, energy: f32, playing: bool, corner: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -180,10 +183,10 @@ fn waves(phase: f32, energy: f32, playing: bool) -> impl IntoElement {
                     x += 24.;
                 }
                 path.line_to(at(width, y(width)));
-                path.line_to(at(width, height - CORNER));
-                path.curve_to(at(width - CORNER, height), at(width, height));
-                path.line_to(at(CORNER, height));
-                path.curve_to(at(0., height - CORNER), at(0., height));
+                path.line_to(at(width, height - corner));
+                path.curve_to(at(width - corner, height), at(width, height));
+                path.line_to(at(corner, height));
+                path.curve_to(at(0., height - corner), at(0., height));
                 path.close();
                 if let Ok(path) = path.build() {
                     window.paint_path(
@@ -245,6 +248,7 @@ impl Render for Atmosphere {
         // `driftCloudA` / `driftCloudB`; the margins stand in for the 44px blur.
         let a = alternate(self.drift, 16.);
         let b = alternate(self.drift, 20.);
+        let corner = self.corner;
         let (scale_a, scale_b) = (1. + 0.08 * a, 1.04 - 0.08 * b);
         div()
             .absolute()
@@ -252,14 +256,14 @@ impl Render for Atmosphere {
             .left_0()
             .size_full()
             .overflow_hidden()
-            .rounded(px(CORNER))
+            .rounded(px(corner))
             .child(
                 img(base)
                     .absolute()
                     .top_0()
                     .left_0()
                     .size_full()
-                    .rounded(px(CORNER))
+                    .rounded(px(corner))
                     .object_fit(ObjectFit::Fill),
             )
             .child(place(
@@ -283,6 +287,6 @@ impl Render for Atmosphere {
                 668.,
                 568.,
             ))
-            .child(waves(self.phase, self.energy(), self.playing))
+            .child(waves(self.phase, self.energy(), self.playing, corner))
     }
 }

@@ -15,11 +15,34 @@ pub(crate) const SHADOW_SIZE: Pixels = px(20.0);
 const BORDER_SIZE: Pixels = px(1.0);
 /// Half-width of the resize hit band on each side of the visible frame (inner border).
 const RESIZE_HIT_SIZE: Pixels = px(4.0);
-///
-/// GPUI currently clips overflowing children to a rectangular content mask. A non-zero
-/// radius here would round the frame itself but leave child backgrounds visible in the
-/// corners, so keep the generic window wrapper square until rounded content masks exist.
-pub(crate) const BORDER_RADIUS: Pixels = px(0.0);
+/// The radius the application draws the window's corners with, 0 where the system owns them.
+/// GPUI clips overflowing children to a rectangular content mask, so a rounded frame only looks
+/// right when what it wraps draws the same corners itself; the application's surfaces do, and
+/// it says how round they are here.
+static WINDOW_CORNER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Sets the radius of the window's corners as the application draws them (0: square, or
+/// drawn by the system).
+pub fn set_window_corner(radius: f32) {
+    WINDOW_CORNER.store(radius.max(0.).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The window's corner radius, which the root surface follows.
+pub(crate) fn window_corner() -> Pixels {
+    px(f32::from_bits(
+        WINDOW_CORNER.load(std::sync::atomic::Ordering::Relaxed),
+    ))
+}
+
+/// Radius of the client-drawn frame (Linux): the window's corner plus the frame's own 1px border.
+fn border_radius() -> Pixels {
+    let corner = window_corner();
+    if corner > px(0.) {
+        corner + BORDER_SIZE
+    } else {
+        px(0.)
+    }
+}
 
 /// Create a new window border.
 pub fn window_border() -> WindowBorder {
@@ -178,10 +201,16 @@ impl RenderOnce for WindowBorder {
             .flex_col()
             .overflow_hidden()
             .when(!(tiling.top || tiling.right), |div| {
-                div.rounded_tr(BORDER_RADIUS)
+                div.rounded_tr(border_radius())
             })
             .when(!(tiling.top || tiling.left), |div| {
-                div.rounded_tl(BORDER_RADIUS)
+                div.rounded_tl(border_radius())
+            })
+            .when(!(tiling.bottom || tiling.right), |div| {
+                div.rounded_br(border_radius())
+            })
+            .when(!(tiling.bottom || tiling.left), |div| {
+                div.rounded_bl(border_radius())
             })
             .when(!tiling.top, |div| div.pt(visual_shadow))
             .when(!tiling.bottom, |div| div.pb(visual_shadow))
@@ -212,10 +241,16 @@ impl RenderOnce for WindowBorder {
                     .min_w_0()
                     .overflow_hidden()
                     .when(!(tiling.top || tiling.right), |div| {
-                        div.rounded_tr(BORDER_RADIUS)
+                        div.rounded_tr(border_radius())
                     })
                     .when(!(tiling.top || tiling.left), |div| {
-                        div.rounded_tl(BORDER_RADIUS)
+                        div.rounded_tl(border_radius())
+                    })
+                    .when(!(tiling.bottom || tiling.right), |div| {
+                        div.rounded_br(border_radius())
+                    })
+                    .when(!(tiling.bottom || tiling.left), |div| {
+                        div.rounded_bl(border_radius())
                     })
                     .border_color(border_color)
                     .when(!tiling.top, |div| div.border_t(BORDER_SIZE))

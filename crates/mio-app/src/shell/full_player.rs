@@ -758,6 +758,7 @@ impl Mio {
                     .absolute()
                     .w_full()
                     .h(px(height))
+                    .rounded(px(crate::platform::corner()))
                     .object_fit(ObjectFit::Cover)
                     .into_any_element()
             });
@@ -884,6 +885,9 @@ impl Mio {
             .relative()
             .font_family(".SystemUIFont")
             .overflow_hidden()
+            // Where the system does not clip the window to its corners, the full player takes
+            // them itself.
+            .rounded(px(crate::platform::corner()))
             // The slate-blue glass of the immersive player, under any cover background.
             .bg(linear_gradient(
                 160.,
@@ -891,7 +895,13 @@ impl Mio {
                 linear_color_stop(rgb(0x1a2532), 1.),
             ))
             .children(background_view)
-            .child(div().absolute().size_full().bg(black().opacity(0.256)))
+            .child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(px(crate::platform::corner()))
+                    .bg(black().opacity(0.256)),
+            )
             .child(
                 div()
                     .id("full-player-main")
