@@ -227,7 +227,12 @@ impl Mio {
     }
 
     /// Updates an installed plugin from the source that offers a newer version of it.
-    pub(super) fn update_plugin(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn update_plugin(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((url, _)) = self.plugin_updates().remove(name) else {
             return;
         };

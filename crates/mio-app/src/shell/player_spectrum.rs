@@ -105,7 +105,14 @@ pub(super) struct Ribbons {
 impl Ribbons {
     /// Paints the ribbons across `width` from `left`, swaying about the line `mid`, with every
     /// colour scaled by `alpha`.
-    pub(super) fn paint(&self, window: &mut Window, left: Pixels, mid: Pixels, width: f32, alpha: f32) {
+    pub(super) fn paint(
+        &self,
+        window: &mut Window,
+        left: Pixels,
+        mid: Pixels,
+        width: f32,
+        alpha: f32,
+    ) {
         let at = |x: f32, y: f32| point(left + px(x), mid + px(y));
         for (k, tint) in self.tints.iter().enumerate() {
             let kf = k as f32;
@@ -119,8 +126,7 @@ impl Ribbons {
                 let u = x / width * 2. - 1.;
                 let envelope = (-u * u * 3.2).exp();
                 amp * envelope
-                    * (x / width * std::f32::consts::PI * (3. + kf) + phase * (1. + kf * 0.4))
-                        .sin()
+                    * (x / width * std::f32::consts::PI * (3. + kf) + phase * (1. + kf * 0.4)).sin()
                     * sway
             };
             let samples = (width / 4.).ceil() as usize;

@@ -795,7 +795,9 @@ impl Mio {
                 [only] if title.contains(&only.name) => Vec::new(),
                 all => all.iter().map(|s| s.name.clone()).collect(),
             };
-            let update = updates.get(&plugin.name).map(|(_, version)| version.clone());
+            let update = updates
+                .get(&plugin.name)
+                .map(|(_, version)| version.clone());
             let meta = [
                 (!plugin.version.is_empty()).then(|| match &update {
                     Some(new) => format!("v{} → v{new}", plugin.version),
@@ -989,9 +991,9 @@ impl Mio {
                         .primary()
                         .small()
                         .disabled(busy)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.update_plugin(&name, window, cx)
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| this.update_plugin(&name, window, cx),
+                        )),
                     )
                 })
                 .child(
