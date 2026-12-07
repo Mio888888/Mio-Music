@@ -338,7 +338,8 @@ impl Mio {
     }
 
     /// Invalidates views belonging to the old plugin without changing playback or its queue.
-    fn active_plugin_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn active_plugin_changed(&mut self, cx: &mut Context<Self>) {
+        self.note_announced_update();
         self.invalidate_online_search();
         self.song_view.online_playlist.invalidate();
         self.song_view.singer.invalidate();
@@ -374,6 +375,7 @@ impl Mio {
             return;
         }
         self.online_error = None;
+        self.check_playback_updates(cx);
         if self.online.is_some() {
             // Keep the active client's live logs when only refreshing the installed list.
             self.refresh_installed_plugins();
@@ -1190,20 +1192,45 @@ impl Mio {
                 } else {
                     plugin.description.clone()
                 };
+                let update = self.playback_updates.get(&plugin.id).cloned();
+                let update_id = plugin.id.clone();
                 let meta = [
-                    (!plugin.version.is_empty()).then(|| format!("v{}", plugin.version)),
+                    (!plugin.version.is_empty()).then(|| {
+                        match update.as_ref().and_then(|u| u.version.as_ref()) {
+                            Some(new) => {
+                                format!("v{} → v{}", plugin.version, new.trim_start_matches('v'))
+                            }
+                            None => format!("v{}", plugin.version),
+                        }
+                    }),
                     (!plugin.author.is_empty()).then(|| {
                         self.t("settings.plugin.author")
                             .replace("{name}", &plugin.author)
                     }),
                 ];
                 let meta = meta.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-                let status = div().when(active, |status| {
-                    status.child(status_pill(
-                        self.t("settings.plugin.currentUsing"),
-                        Some(rgb(glass::GREEN).into()),
-                    ))
-                });
+                let english = self.english;
+                let status = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(update.is_some(), |status| {
+                        status.child(status_pill(
+                            if english {
+                                "Update available"
+                            } else {
+                                "可更新"
+                            }
+                            .to_string(),
+                            Some(rgb(super::glass_pill::UPDATE_COLOUR).into()),
+                        ))
+                    })
+                    .when(active, |status| {
+                        status.child(status_pill(
+                            self.t("settings.plugin.currentUsing"),
+                            Some(rgb(glass::GREEN).into()),
+                        ))
+                    });
                 cards.push(
                     plugin_card(
                         SharedString::from(format!("plugin-card-{}", plugin.id)),
@@ -1272,6 +1299,21 @@ impl Mio {
                                 )),
                             )
                             .child(div().flex_1())
+                            .when(update.is_some(), |row| {
+                                row.child(
+                                    Button::new(SharedString::from(format!(
+                                        "plugin-update-{}",
+                                        plugin.id
+                                    )))
+                                    .label(if english { "Update" } else { "更新" })
+                                    .primary()
+                                    .small()
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.update_playback_plugin(update_id.clone(), window, cx)
+                                    })),
+                                )
+                            })
                             .child(
                                 Button::new(SharedString::from(format!(
                                     "plugin-uninstall-{}",

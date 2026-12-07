@@ -65,6 +65,36 @@ pub fn lookup(key: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Whether a complete audio file can be the song it was fetched for. A source that refuses a
+/// request (or a plugin that does not suit the host) often answers with the same short notice
+/// clip for every song; such a file must neither be kept nor replayed from the cache, since
+/// the next plugin would then play it as well.
+///
+/// `duration` is the song's length in seconds (0 when unknown) and `listed` the size its
+/// metadata gives at the quality played. Both are only used when present.
+pub fn plausible(size: u64, duration: u64, listed: Option<u64>) -> bool {
+    // No song fits in 64 KiB.
+    if size < 64 * 1024 {
+        return false;
+    }
+    // Far below the size the source itself lists for this quality.
+    if listed.is_some_and(|listed| listed >= 512 * 1024 && size.saturating_mul(4) < listed) {
+        return false;
+    }
+    // Under 16 kbps over the song's whole length is not music at any quality.
+    if duration >= 30 && size.saturating_mul(8) < duration.saturating_mul(16_000) {
+        return false;
+    }
+    true
+}
+
+/// Removes the cached file of `key`, if any.
+pub fn discard(key: &str) {
+    if let Some((dir, _)) = config() {
+        let _ = fs::remove_file(safe_path(&dir, key));
+    }
+}
+
 /// Copies a finished download into the cache and evicts down to the limit.
 pub fn insert(key: &str, source: &Path) -> Result<(), String> {
     let Some((dir, max)) = config() else {

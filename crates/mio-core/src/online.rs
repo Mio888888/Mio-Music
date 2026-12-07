@@ -503,6 +503,9 @@ pub struct InstalledPlugin {
     pub description: String,
     pub sources: Vec<PluginSource>,
     pub logs: Vec<(u64, String)>,
+    /// Where the script was downloaded from, so a newer one can be looked for there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     code: String,
 }
 impl InstalledPlugin {
@@ -520,9 +523,48 @@ impl InstalledPlugin {
                 .into_iter()
                 .map(|line| (line.at_ms, line.text))
                 .collect(),
+            origin: None,
             code,
         }
     }
+}
+
+/// A newer version of an installed playback plugin that can be had from `url`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginUpdate {
+    /// The version on offer, when it could be read.
+    pub version: Option<String>,
+    /// What the script (or the host) says about it.
+    pub log: String,
+    pub url: String,
+}
+impl PluginUpdate {
+    /// From the notice a running script raised; `None` when it names no address to update from.
+    pub fn from_alert(alert: &mio_plugin::UpdateAlert) -> Option<Self> {
+        if alert.url.is_empty() {
+            return None;
+        }
+        let version = regex::Regex::new(r"(?i)(?:版本|version)\s*[:：]\s*(\S+)")
+            .ok()
+            .and_then(|rx| rx.captures(&alert.log).map(|c| c[1].to_owned()));
+        Some(Self {
+            version,
+            log: alert.log.clone(),
+            url: alert.url.clone(),
+        })
+    }
+}
+/// The `@version` a plugin script declares in its header comment.
+fn declared_version(code: &str) -> Option<String> {
+    let head: String = code.chars().take(4096).collect();
+    regex::Regex::new(r"@version[ \t]+([^\r\n]+)")
+        .ok()
+        .and_then(|rx| rx.captures(&head).map(|c| c[1].trim().to_owned()))
+        .filter(|v| !v.is_empty())
+}
+/// Scripts compared without regard to line endings or surrounding blank space.
+fn same_script(a: &str, b: &str) -> bool {
+    a.replace("\r\n", "\n").trim() == b.replace("\r\n", "\n").trim()
 }
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 struct PluginRegistry {
@@ -580,6 +622,7 @@ impl PluginRegistry {
                     || p.code.len() > 1024 * 1024
                     || p.logs.len() > 500
                     || p.logs.iter().any(|(_, line)| line.chars().count() > 2000)
+                    || p.origin.as_ref().is_some_and(|o| o.len() > 2048)
             })
             || self.active.as_ref().is_some_and(|id| !ids.contains(id))
         {
@@ -973,7 +1016,95 @@ impl Online {
         raw: &str,
         existing: Option<Arc<Self>>,
     ) -> Result<Arc<Self>, String> {
-        Self::install_playback(store, Self::download_plugin(raw)?, existing)
+        let client = Self::install_playback(store.clone(), Self::download_plugin(raw)?, existing)?;
+        // The address is only a hint for later update checks: not being able to keep it must
+        // not undo an install that worked.
+        let _ = Self::set_origin(&store, &client.id, raw.trim());
+        Ok(client)
+    }
+    fn set_origin(store: &Storage, id: &str, origin: &str) -> Result<(), String> {
+        let _gate = PLUGIN_GATE.lock().map_err(|_| "插件列表不可用")?;
+        let mut registry = PluginRegistry::read(store)?;
+        let plugin = registry
+            .plugins
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("插件不存在")?;
+        plugin.origin = Some(origin.to_owned());
+        registry.save(store)
+    }
+    /// The update the running script announced itself, if it did.
+    pub fn announced_update(&self) -> Option<PluginUpdate> {
+        self.plugin
+            .update_alert
+            .as_ref()
+            .and_then(PluginUpdate::from_alert)
+    }
+    /// Looks at the address each installed plugin came from for a script that differs from the
+    /// installed one: plugin id to what is on offer. A plugin whose address does not answer is
+    /// left out.
+    pub fn origin_updates(store: &Storage) -> Result<Vec<(String, PluginUpdate)>, String> {
+        let plugins = {
+            let _gate = PLUGIN_GATE.lock().map_err(|_| "插件列表不可用")?;
+            PluginRegistry::read_mode(store, false)?.plugins
+        };
+        let mut found = Vec::new();
+        for plugin in plugins {
+            let Some(origin) = plugin.origin.clone() else {
+                continue;
+            };
+            let Ok(code) = Self::download_plugin(&origin) else {
+                continue;
+            };
+            if same_script(&code, &plugin.code) || crate::list_plugins::is_list_plugin(&code) {
+                continue;
+            }
+            let version = declared_version(&code).filter(|v| *v != plugin.version);
+            found.push((
+                plugin.id,
+                PluginUpdate {
+                    version,
+                    log: String::new(),
+                    url: origin,
+                },
+            ));
+        }
+        Ok(found)
+    }
+    /// Replaces an installed plugin's script with the one at `url`, keeping its place in the
+    /// list and whether it is the one in use. Answers the client to use when it is.
+    pub fn update_playback(
+        store: Storage,
+        id: &str,
+        url: &str,
+        existing: Option<Arc<Self>>,
+    ) -> Result<Option<Arc<Self>>, String> {
+        let code = Self::download_plugin(url)?;
+        if code.is_empty() || crate::list_plugins::is_list_plugin(&code) {
+            return Err("这不是播放插件脚本".into());
+        }
+        let _gate = PLUGIN_GATE.lock().map_err(|_| "插件列表不可用")?;
+        let mut client = Self::from_code(store.clone(), code.clone(), existing.clone())?;
+        let mut registry = PluginRegistry::read(&store)?;
+        registry.capture_logs(existing.as_ref());
+        let active = registry.active.as_deref() == Some(id);
+        let plugin = registry
+            .plugins
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("插件不存在")?;
+        let fresh = InstalledPlugin::validated(&client, code);
+        plugin.name = fresh.name;
+        plugin.version = fresh.version;
+        plugin.author = fresh.author;
+        plugin.description = fresh.description;
+        plugin.sources = fresh.sources;
+        plugin.logs = fresh.logs;
+        plugin.code = fresh.code;
+        plugin.origin = Some(url.to_owned());
+        registry.save(&store)?;
+        Arc::get_mut(&mut client).unwrap().id = id.to_owned();
+        Ok(active.then_some(client))
     }
     /// Downloads a plugin script (HTTP/HTTPS, at most 1 MiB, UTF-8).
     pub fn download_plugin(raw: &str) -> Result<String, String> {
@@ -1736,6 +1867,27 @@ impl Online {
         let item = self.songs.lock().ok()?.get(id).cloned()?;
         let quality = self.playback_quality(&item)?;
         Some(format!("{source}_{raw}_{quality}"))
+    }
+    /// The size in bytes the song's metadata lists at the quality playback uses (`"9.1MB"`), if any.
+    pub fn listed_size(&self, id: &str) -> Option<u64> {
+        let item = self.songs.lock().ok()?.get(id).cloned()?;
+        let quality = self.playback_quality(&item)?;
+        let text = item
+            .types_map?
+            .get(&quality)?
+            .size
+            .trim()
+            .to_ascii_uppercase();
+        let split = text.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
+        let (number, unit) = text.split_at(split);
+        let scale = match unit.trim() {
+            "KB" | "K" => 1024.0,
+            "MB" | "M" => 1024.0 * 1024.0,
+            "GB" | "G" => 1024.0 * 1024.0 * 1024.0,
+            _ => return None,
+        };
+        let bytes = number.parse::<f64>().ok()? * scale;
+        (bytes.is_finite() && bytes > 0.0).then_some(bytes as u64)
     }
     /// Playback address of a song at `quality`; `None` keeps playback's default (128k if offered).
     pub fn resolve_quality(

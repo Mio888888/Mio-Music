@@ -301,7 +301,7 @@ impl Mio {
             ),
             (Page::Appearance, "rail-settings", "settings.title"),
         ];
-        let updates = !self.plugin_updates().is_empty();
+        let updates = self.has_plugin_updates();
         let current = items
             .iter()
             .position(|(page, ..)| self.navigation.current() == *page);

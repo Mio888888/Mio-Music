@@ -86,6 +86,7 @@ mod playlist_search;
 mod plugin_manager;
 mod plugin_playlists;
 mod plugin_sources;
+mod plugin_updates;
 mod profile_page;
 mod queue_drawer;
 mod rail;
@@ -134,6 +135,8 @@ pub struct Mio {
     _subscriptions: Vec<Subscription>,
     online: Option<Arc<crate::online::Online>>,
     installed_plugins: Vec<crate::online::InstalledPlugin>,
+    /// Installed playback plugins (by id) that have a newer version on offer.
+    playback_updates: std::collections::BTreeMap<String, crate::online::PluginUpdate>,
     list_plugins: Vec<crate::list_plugins::StoredListPlugin>,
     /// The backup dialog; kept so its connection and passwords last for the window.
     backup_dialog: Option<Entity<backup_dialog::BackupDialog>>,
@@ -288,6 +291,7 @@ impl Mio {
         if seen {
             this.ensure_online_discovery(cx);
             this.check_plugin_updates(cx);
+            this.check_playback_updates(cx);
         } else {
             this.navigation.push(Page::Welcome);
             if let Some(store) = &this.store
@@ -636,6 +640,7 @@ impl Mio {
                 .collect(),
             online: None,
             installed_plugins: Vec::new(),
+            playback_updates: Default::default(),
             list_plugins: Vec::new(),
             backup_dialog: None,
             online_busy: false,

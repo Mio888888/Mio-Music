@@ -86,6 +86,7 @@ impl BackupPluginSnapshot {
                 sources: plugin.sources.clone(),
                 code: code.to_owned(),
                 logs: Vec::new(),
+                origin: None,
             });
             added += 1;
         }

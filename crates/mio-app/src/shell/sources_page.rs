@@ -43,7 +43,7 @@ impl Mio {
                 ("sources-tab-music", "settings.musicSource.navMusic"),
                 ("sources-tab-plugins", "settings.musicSource.navPlugins"),
             ],
-            [false, !self.plugin_updates().is_empty()],
+            [false, self.has_plugin_updates()],
             !sources,
             |this, plugins, _, cx| this.show_sources_tab(!plugins, cx),
             cx,

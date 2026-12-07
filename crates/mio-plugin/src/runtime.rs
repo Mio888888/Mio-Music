@@ -48,6 +48,15 @@ pub(crate) fn push_log(logs: &Logs, text: String) {
     }
 }
 
+/// A script's own notice that a newer version exists (`lx.send('updateAlert', …)`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UpdateAlert {
+    /// What the script says about the update.
+    pub log: String,
+    /// Where it can be had; empty when the script gave no valid address.
+    pub url: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PluginSource {
     pub id: String,
@@ -62,6 +71,8 @@ pub struct Plugin {
     pub author: String,
     pub description: String,
     pub sources: Vec<PluginSource>,
+    /// Set when the script announced a newer version while it started.
+    pub update_alert: Option<UpdateAlert>,
     logs: Logs,
 }
 impl Plugin {
@@ -79,7 +90,7 @@ impl Plugin {
         let logs: Logs = Default::default();
         let meta = execute(
             &code,
-            "var i=__plugin.pluginInfo||{}; return {name: i.name || 'LX', version: i.version || '', author: i.author || '', description: i.description || '', sources: __sources};",
+            "var i=__plugin.pluginInfo||{}; var __until=__now()+2000; while(__lxPending>0&&__now()<__until) await new Promise(r=>setTimeout(r,5)); return {name: i.name || 'LX', version: i.version || '', author: i.author || '', description: i.description || '', sources: __sources, alert: typeof __lxAlertData==='undefined'?null:__lxAlertData};",
             Arc::new(AtomicBool::new(false)),
             &logs,
         )?;
@@ -184,6 +195,9 @@ impl Plugin {
                     .join("、")
             ),
         );
+        let update_alert = meta
+            .get("alert")
+            .and_then(|alert| serde_json::from_value::<UpdateAlert>(alert.clone()).ok());
         Ok(Self {
             code: code.into(),
             name,
@@ -191,6 +205,7 @@ impl Plugin {
             author,
             description,
             sources,
+            update_alert,
             logs,
         })
     }
@@ -204,6 +219,7 @@ impl Plugin {
             author: String::new(),
             description: String::new(),
             sources: Vec::new(),
+            update_alert: None,
             logs: Default::default(),
         }
     }
@@ -251,6 +267,15 @@ impl Plugin {
         validate_url(url)?;
         Ok(url.to_owned())
     }
+}
+/// Whether `code` is a script for LX's custom source API. Such a script talks only to the
+/// `lx` object (an obfuscated one may not even spell the name out), while a Ceru plugin must
+/// export its functions and so names `module`, `exports`, `pluginInfo` or `cerumusic`.
+fn is_lx_script(code: &str) -> bool {
+    !code.starts_with("/**\n * 由 CeruMusic 插件转换器转换")
+        && !["module", "exports", "pluginInfo", "cerumusic"]
+            .iter()
+            .any(|marker| code.contains(marker))
 }
 pub fn validate_url(raw: &str) -> Result<reqwest::Url, String> {
     if raw.len() > 8192 {
@@ -316,6 +341,22 @@ fn plugin_client() -> Option<&'static reqwest::blocking::Client> {
         })
         .as_ref()
 }
+/// Like [`plugin_client`] but answering a redirect as it is, which is what LX's `lx.request` does.
+fn plugin_client_no_redirect() -> Option<&'static reqwest::blocking::Client> {
+    static CLIENT: std::sync::OnceLock<Option<reqwest::blocking::Client>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .redirect(reqwest::redirect::Policy::none())
+                .gzip(true)
+                .brotli(true)
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
 fn http_envelope(answer: Result<String, String>) -> String {
     match answer {
         Ok(answer) => format!("{{\"result\":{answer}}}"),
@@ -358,7 +399,8 @@ pub(crate) fn execute_env(
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() { return Err("插件执行超时".into()); }
                 let timeout = Duration::from_millis(opts.get("timeout").and_then(Value::as_u64).unwrap_or(15000).clamp(1,15000)).min(remaining);
-                let client = plugin_client().ok_or("无法创建插件网络客户端")?;
+                let no_redirect = opts.get("noRedirect").and_then(Value::as_bool).unwrap_or(false);
+                let client = if no_redirect { plugin_client_no_redirect() } else { plugin_client() }.ok_or("无法创建插件网络客户端")?;
                 let mut request = client.request(method,url).timeout(timeout);
                 if let Some(headers) = opts.get("headers").and_then(Value::as_object) {
                     if headers.len() > 64 { return Err("请求头过多".into()); }
@@ -376,6 +418,7 @@ pub(crate) fn execute_env(
                     "插件网络请求失败或超时"
                 })?;
                 let status = response.status().as_u16();
+                let response_reason = response.status().canonical_reason().map(str::to_owned);
                 let headers: serde_json::Map<String, Value> = response.headers().iter().filter_map(|(k,v)| v.to_str().ok().map(|s|(k.to_string(),Value::String(s.into())))).collect();
                 let mut bytes = Vec::new(); response.take(body_limit as u64 + 1).read_to_end(&mut bytes).map_err(|_| {
                     request_failed.store(true, Ordering::Relaxed);
@@ -385,13 +428,15 @@ pub(crate) fn execute_env(
                 if Instant::now() >= deadline || request_cancel.load(Ordering::Relaxed) { return Err("插件执行超时或取消".into()); }
                 // Answered as JSON text: a parsed response costs several times its size here,
                 // and a list plugin's body may be 16 MiB on a 1 GB device.
-                let mut answer = format!("{{\"statusCode\":{status},\"headers\":{},\"body\":", Value::Object(headers));
+                let reason = response_reason.unwrap_or_default();
+                let mut answer = format!("{{\"statusCode\":{status},\"statusMessage\":{},\"headers\":{},\"body\":", Value::String(reason), Value::Object(headers));
+                let as_text = opts.get("asText").and_then(Value::as_bool).unwrap_or(false);
                 if opts.get("responseType").and_then(Value::as_str) == Some("base64") {
                     answer.push_str(&Value::String(STANDARD.encode(&bytes)).to_string());
                 } else {
                     // Lossy, like the built-in adapters: a source may cut a multi-byte character in a description.
                     let text = String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
-                    if serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok() {
+                    if !as_text && serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok() {
                         answer.push_str(&text);
                     } else {
                         answer.push_str(&Value::String(text).to_string());
@@ -509,6 +554,28 @@ pub(crate) fn execute_env(
             if out.len() > 8 * 1024 * 1024 { return Err(rquickjs::Error::Unknown); }
             Ok(STANDARD.encode(out))
         }).map_err(|_| "解压桥初始化失败")?).map_err(|_| "解压桥初始化失败")?;
+        // LX `lx.utils`: bytes cross the bridge as base64; a bad input throws.
+        let lx_fail = |_: String| rquickjs::Error::Unknown;
+        ctx.globals().set("__lxAes", Function::new(ctx.clone(), move |data: String, mode: String, key: String, iv: String| -> rquickjs::Result<String> {
+            let decode = |text: &str| STANDARD.decode(text.trim()).map_err(|_| rquickjs::Error::Unknown);
+            crate::lx_crypto::aes_encrypt(&decode(&data)?, &mode, &decode(&key)?, &decode(&iv)?).map(|bytes| STANDARD.encode(bytes)).map_err(lx_fail)
+        }).map_err(|_| "AES 桥初始化失败")?).map_err(|_| "AES 桥初始化失败")?;
+        ctx.globals().set("__lxRsa", Function::new(ctx.clone(), move |data: String, pem: String| -> rquickjs::Result<String> {
+            let bytes = STANDARD.decode(data.trim()).map_err(|_| rquickjs::Error::Unknown)?;
+            crate::lx_crypto::rsa_encrypt(&bytes, &pem).map(|out| STANDARD.encode(out)).map_err(lx_fail)
+        }).map_err(|_| "RSA 桥初始化失败")?).map_err(|_| "RSA 桥初始化失败")?;
+        ctx.globals().set("__lxRandom", Function::new(ctx.clone(), move |count: u32| -> rquickjs::Result<String> {
+            crate::lx_crypto::random_bytes(count as usize).map(|bytes| STANDARD.encode(bytes)).map_err(lx_fail)
+        }).map_err(|_| "随机数桥初始化失败")?).map_err(|_| "随机数桥初始化失败")?;
+        ctx.globals().set("__lxDeflate", Function::new(ctx.clone(), move |data: String| -> rquickjs::Result<String> {
+            let bytes = STANDARD.decode(data.trim()).map_err(|_| rquickjs::Error::Unknown)?;
+            crate::lx_crypto::zlib_deflate(&bytes).map(|out| STANDARD.encode(out)).map_err(lx_fail)
+        }).map_err(|_| "压缩桥初始化失败")?).map_err(|_| "压缩桥初始化失败")?;
+        ctx.globals().set("__lxMd5", Function::new(ctx.clone(), |data: String| -> rquickjs::Result<String> {
+            let bytes = STANDARD.decode(data.trim()).map_err(|_| rquickjs::Error::Unknown)?;
+            Ok(crate::lx_crypto::md5_bytes(&bytes))
+        }).map_err(|_| "摘要桥初始化失败")?).map_err(|_| "摘要桥初始化失败")?;
+        ctx.globals().set("__rawScript", code.to_owned()).map_err(|_| "无法安装脚本信息")?;
         ctx.globals().set("__decodeText", Function::new(ctx.clone(), |data: String, label: String| -> rquickjs::Result<String> {
             let bytes = STANDARD.decode(data.trim()).map_err(|_| rquickjs::Error::Unknown)?;
             let encoding = encoding_rs::Encoding::for_label(label.trim().as_bytes()).ok_or(rquickjs::Error::Unknown)?;
@@ -519,16 +586,27 @@ pub(crate) fn execute_env(
         let locale = if ENGLISH.load(Ordering::Relaxed) { "en-US" } else { "zh-CN" };
         ctx.globals().set("__locale", locale).map_err(|_| "无法安装插件语言")?;
         // Set the host platform before author code and the LX conversion handshake run.
-        let runtime = if cfg!(any(target_os = "android", target_os = "ios")) {
+        let mut runtime = if cfg!(any(target_os = "android", target_os = "ios")) {
             format!("{}\ncerumusic.platform='mobile';lx.env='mobile';", include_str!("runtime.js"))
         } else {
             include_str!("runtime.js").to_owned()
         };
+        // A script written against LX's API expects LX's page: `window`, `document` and
+        // `navigator`, but no `require`, `Buffer`, `module` or `global`.
+        let lx_script = kind != Kind::List && is_lx_script(code);
+        if lx_script {
+            runtime.push_str("\n__lxMode();");
+        }
         let script = if kind == Kind::List {
             // A list plugin exports `listPlugin`; there is no LX request handshake.
             format!("{}\n{}\nvar __plugin = (function(){{ var module={{exports:{{}}}}; var exports=module.exports; var global=globalThis; {code}\nreturn module.exports; }})();\n(async function(){{ await __plugin.ready; var __list=__plugin.listPlugin; if(!__list||typeof __list!=='object')throw Error('缺少 listPlugin'); {action} }})().then(v=>JSON.stringify(v===undefined?null:v));", runtime, include_str!("service_adapter.js"))
         } else {
-            format!("{}\nvar __plugin = (function(){{ var module={{exports:{{}}}}; var exports=module.exports; var global=globalThis; {code}\nreturn module.exports; }})();\n(async function(){{ await __plugin.ready; if(__lxUsed){{while(!__inited||!__handler) await new Promise(r=>setTimeout(r,5)); __plugin.musicUrl=async(s,info,q)=>__handler({{source:s,action:'musicUrl',info:{{musicInfo:info,type:q}}}}); }} var __sources=__lxUsed?__lxSources:__plugin.sources; if(typeof __plugin.musicUrl!=='function')throw Error('缺少 musicUrl'); {action} }})().then(v=>JSON.stringify(v));", runtime)
+            let (open, close) = if lx_script {
+                ("", "return {};")
+            } else {
+                ("var module={exports:{}}; var exports=module.exports; var global=globalThis; ", "return module.exports;")
+            };
+            format!("{}\nvar __plugin = (function(){{ {open}{code}\n{close} }})();\n(async function(){{ await __plugin.ready; if(__lxUsed){{while(!__inited||!__handler) await new Promise(r=>setTimeout(r,5)); __plugin.musicUrl=async(s,info,q)=>__handler({{source:s,action:'musicUrl',info:{{musicInfo:info,type:q}}}}); }} var __sources=__lxUsed?__lxSources:__plugin.sources; if(typeof __plugin.musicUrl!=='function')throw Error('缺少 musicUrl'); {action} }})().then(v=>JSON.stringify(v));", runtime)
         };
         let promise: Promise = ctx.eval(script).map_err(|_| "插件初始化失败或不兼容当前宿主")?;
         let run_timers: Function = ctx.globals().get("__runTimers").map_err(|_| "插件定时回调失败")?;

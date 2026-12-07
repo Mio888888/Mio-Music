@@ -67,9 +67,19 @@ pub(super) async fn transfer(
     let id = load.id.clone();
     // A song played before is served from the cache: no plugin call and no download.
     let cache_key = source.cache_key(&id);
+    let listed = source.listed_size(&id);
     if let Some(path) = cache_key.as_deref().and_then(crate::audio_cache::lookup) {
-        if let Some(track) = serve_cached(&load, &tx, &path, next).await {
-            return Ok(track);
+        let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+        if crate::audio_cache::plausible(size, load.duration, listed) {
+            if let Some(track) = serve_cached(&load, &tx, &path, next).await {
+                return Ok(track);
+            }
+        } else if let Some(key) = cache_key.as_deref() {
+            // Left by an earlier plugin that answered with a notice clip: drop it and fetch anew.
+            crate::audio_cache::discard(key);
+            source.plugin.note(format!(
+                "[warn] 缓存里的音频与歌曲不符（{size} 字节），已删除并重新解析"
+            ));
         }
     }
     let permit = slots.acquire_owned().await.map_err(|_| "插件解析不可用")?;
@@ -157,6 +167,19 @@ pub(super) async fn transfer(
             }
         }
         return Err(http_error(status));
+    }
+    // An error page or a JSON answer is not audio, whatever the status says.
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if content_type.starts_with("text/")
+        || content_type.contains("json")
+        || content_type.contains("xml")
+    {
+        return Err("音源返回的不是音频，请切换音源后重试".into());
     }
     const LIMIT: u64 = 256 * 1024 * 1024;
     if response.content_length().is_some_and(|n| {
@@ -342,7 +365,16 @@ pub(super) async fn transfer(
         );
     }
     track.finish(result.is_err());
-    if result.is_ok() {
+    if result.is_ok() && !crate::audio_cache::plausible(size, load.duration, listed) {
+        // Not the song asked for (typically the source's notice clip): play it, never keep it,
+        // and never resume from it.
+        load.source.plugin.note(format!(
+            "[warn] 播放地址返回的音频与歌曲不符（{size} 字节），未写入缓存"
+        ));
+        if let Some(checkpoint) = checkpoint.take() {
+            checkpoint.remove();
+        }
+    } else if result.is_ok() {
         if let Some(key) = cache_key {
             // Only a complete download is kept, copied while the temp file is still ours.
             let path = track.path().to_path_buf();
