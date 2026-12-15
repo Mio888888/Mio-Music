@@ -39,9 +39,11 @@ pub fn configure(window: &mut gpui_kit::Window) -> Result<(), String> {
     Ok(())
 }
 /// Windows: the window's corners are the app's to draw (see [`corner`]), so the system's own
-/// rounding is switched off. Windows 11 would otherwise clip and outline the frameless window
-/// at its own, smaller radius on top of the app's. Windows 10 has no such setting; the call
-/// fails there and that is fine.
+/// rounding and its 1px border are switched off. Windows 11 would otherwise clip and outline
+/// the frameless window at its own, smaller radius on top of the app's, and with the rounding
+/// off it still outlines the window's square bounds, which shows as a square edge around the
+/// app's rounded corners. Windows 10 has neither setting; the calls fail there and that is
+/// fine.
 #[cfg(target_os = "windows")]
 pub fn configure(window: &mut gpui_kit::Window) -> Result<(), String> {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
@@ -50,15 +52,24 @@ pub fn configure(window: &mut gpui_kit::Window) -> Result<(), String> {
     let Ok(hwnd) = native_window(window) else {
         return Ok(());
     };
+    // DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = 0xFFFFFFFE.
+    const BORDER_COLOR: u32 = 34;
     let preference: i32 = 1;
-    // SAFETY: `hwnd` is the live window of this GPUI window; the value outlives the call and
-    // the size passed is its own.
+    let no_border: u32 = 0xFFFF_FFFE;
+    // SAFETY: `hwnd` is the live window of this GPUI window; the values outlive the calls and
+    // the size passed is their own.
     unsafe {
         DwmSetWindowAttribute(
             hwnd,
             WINDOW_CORNER_PREFERENCE,
             std::ptr::from_ref(&preference).cast(),
             std::mem::size_of::<i32>() as u32,
+        );
+        DwmSetWindowAttribute(
+            hwnd,
+            BORDER_COLOR,
+            std::ptr::from_ref(&no_border).cast(),
+            std::mem::size_of::<u32>() as u32,
         );
     }
     Ok(())
