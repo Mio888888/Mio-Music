@@ -113,6 +113,19 @@ static TIME_TAG: LazyLock<Regex> =
 static META_TAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\[([A-Za-z]+):([^\]]*)\]").unwrap());
 
+/// `mm:ss` plus the optional fraction digits of a tag, in milliseconds.
+fn clock_ms(minutes: u64, seconds: u64, fraction: Option<&str>) -> u64 {
+    let fraction = fraction.map_or(0, |digits| {
+        let value: u64 = digits.parse().unwrap_or(0);
+        match digits.len() {
+            1 => value * 100,
+            2 => value * 10,
+            _ => value,
+        }
+    });
+    minutes * 60_000 + seconds * 1000 + fraction
+}
+
 struct Parsed {
     /// `(start in ms, text)` sorted by start; empty when the text carries no time tags.
     timed: Vec<(u64, String)>,
@@ -131,16 +144,7 @@ fn parse(text: &str) -> Parsed {
         while let Some(caps) = TIME_TAG.captures(rest) {
             let minutes: u64 = caps[1].parse().unwrap_or(0);
             let seconds: u64 = caps[2].parse().unwrap_or(0);
-            let fraction = caps.get(3).map_or(0, |f| {
-                let digits = f.as_str();
-                let value: u64 = digits.parse().unwrap_or(0);
-                match digits.len() {
-                    1 => value * 100,
-                    2 => value * 10,
-                    _ => value,
-                }
-            });
-            starts.push(minutes * 60_000 + seconds * 1000 + fraction);
+            starts.push(clock_ms(minutes, seconds, caps.get(3).map(|f| f.as_str())));
             rest = rest[caps[0].len()..].trim_start();
         }
         if starts.is_empty() {
@@ -196,7 +200,9 @@ fn clip(text: String) -> String {
 /// Word timings win when the source has them and they parse, as in the original's
 /// `fetchSdkLyrics`; otherwise the line-level text is used.
 pub fn from_online(lyric: &Lyric) -> Option<Lyrics> {
-    word_timed(lyric).or_else(|| line_level(lyric))
+    word_timed(lyric)
+        .or_else(|| enhanced_lrc(lyric))
+        .or_else(|| line_level(lyric))
 }
 
 fn line_level(lyric: &Lyric) -> Option<Lyrics> {
@@ -469,6 +475,114 @@ fn parse_lys(text: &str) -> Vec<RawLine> {
         });
     }
     out
+}
+
+static WORD_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>").unwrap());
+
+/// How long the last word of an enhanced LRC line lasts at most: its tag says when it starts,
+/// nothing says when it ends but the next line.
+const LAST_WORD_MS: u64 = 1000;
+
+/// Enhanced LRC: `[mm:ss.xx]` lines whose words are introduced by `<mm:ss.xxx>` tags, each
+/// holding the song time (not an offset into the line) at which the text after it starts. A
+/// tag with no text after it (`<00:00.000><00:05.877>word`) marks nothing and is skipped.
+/// `None` when the text has no such tag or no line comes out of it.
+fn enhanced_lrc(lyric: &Lyric) -> Option<Lyrics> {
+    if !WORD_TAG.is_match(&lyric.lyric) {
+        return None;
+    }
+    // `(line start, shift of its word tags, body)`: a line repeated at several times
+    // (`[00:10.00][00:50.00]`) carries word tags of the first one only.
+    let mut entries: Vec<(u64, u64, &str)> = Vec::new();
+    let mut offset = 0i64;
+    for raw in lyric.lyric.lines() {
+        let mut rest = raw.trim();
+        let mut starts = Vec::new();
+        while let Some(caps) = TIME_TAG.captures(rest) {
+            let minutes: u64 = caps[1].parse().unwrap_or(0);
+            let seconds: u64 = caps[2].parse().unwrap_or(0);
+            starts.push(clock_ms(minutes, seconds, caps.get(3).map(|f| f.as_str())));
+            rest = rest[caps[0].len()..].trim_start();
+        }
+        if starts.is_empty() {
+            if let Some(caps) = META_TAG.captures(rest) {
+                if caps[1].eq_ignore_ascii_case("offset") {
+                    offset = caps[2].trim().trim_start_matches('+').parse().unwrap_or(0);
+                }
+            }
+            continue;
+        }
+        for &start in &starts {
+            entries.push((start, start.saturating_sub(starts[0]), rest));
+        }
+    }
+    entries.sort_by_key(|entry| entry.0);
+    let offset = offset.clamp(-(MAX_START_MS as i64), MAX_START_MS as i64);
+    // LRC `[offset:]` makes a line show earlier when positive: the words move with it.
+    let shift = |time: u64| time.saturating_add_signed(-offset);
+    let mut raw = Vec::new();
+    for (index, &(start, tag_shift, body)) in entries.iter().enumerate() {
+        let next = entries.get(index + 1).map(|entry| entry.0);
+        // `(song time, text)` of every segment that has text; text before the first tag
+        // starts with the line.
+        let mut segments: Vec<(u64, &str)> = Vec::new();
+        let mut at = start;
+        let mut from = 0;
+        for tag in WORD_TAG.captures_iter(body) {
+            let whole = tag.get(0)?;
+            let text = &body[from..whole.start()];
+            if !text.is_empty() {
+                segments.push((at, text));
+            }
+            let minutes: u64 = tag[1].parse().unwrap_or(0);
+            let seconds: u64 = tag[2].parse().unwrap_or(0);
+            at = clock_ms(minutes, seconds, tag.get(3).map(|f| f.as_str())) + tag_shift;
+            from = whole.end();
+        }
+        let tail = &body[from..];
+        if !tail.is_empty() {
+            segments.push((at, tail));
+        }
+        let mut words: Vec<Word> = Vec::new();
+        for (position, &(word_start, text)) in segments.iter().enumerate() {
+            let limit = next.filter(|next| *next > word_start);
+            let end = match segments.get(position + 1) {
+                Some(&(following, _)) => following,
+                None => {
+                    let last = word_start
+                        + if segments.len() == 1 {
+                            DEFAULT_LINE_MS
+                        } else {
+                            LAST_WORD_MS
+                        };
+                    limit.map_or(last, |next| last.min(next))
+                }
+            };
+            words.push(Word {
+                start: shift(word_start),
+                end: shift(end),
+                text: text.to_owned(),
+                romanization: String::new(),
+            });
+        }
+        let Some(first) = words.first() else {
+            continue;
+        };
+        let line_end = words.last().map_or(first.start, |word| word.end);
+        let line_start = shift(start).min(first.start);
+        let background = mark_background(&mut words);
+        raw.push(RawLine {
+            start: line_start,
+            end: line_end,
+            words,
+            background,
+            duet: false,
+            translation: None,
+            romanization: None,
+        });
+    }
+    build_word_lines(raw, &lyric.tlyric, &lyric.rlyric)
 }
 
 /// `sanitizeLyricLines`: words never start before the previous one ended and last at least a
