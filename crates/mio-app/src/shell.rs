@@ -1200,7 +1200,8 @@ impl Mio {
                 | Page::Appearance
         );
         // Search leads from the left; the tools take what is left, against the right edge.
-        let search_width = (width - 540.).clamp(220., 430.);
+        let caption = crate::platform::caption_reserve();
+        let search_width = (width - caption - 540.).clamp(220., 430.);
         let glass = |button: gpui_kit::component::button::Button| {
             button.border_1().border_color(white().opacity(0.24))
         };
@@ -1212,6 +1213,8 @@ impl Mio {
             .flex()
             .items_center()
             .px(rems(1.25))
+            // Windows' caption buttons stand after the tools.
+            .when(caption > 0., |header| header.pr(px(caption)))
             .gap(rems(0.5))
             .on_mouse_down(MouseButton::Left, |event, window, _| {
                 if !window.default_prevented() {
@@ -2821,7 +2824,7 @@ impl Render for Mio {
                     ),
             )
             // Above the page and the full player, which both start at the window's corner.
-            .child(self.traffic_lights(cx))
+            .child(self.traffic_lights(window, cx))
             .when(self.comments.open, |root| {
                 root.child(self.comments_overlay(f32::from(size.width), f32::from(size.height), cx))
             })

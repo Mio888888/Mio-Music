@@ -523,9 +523,12 @@ impl Mio {
         cx.notify();
     }
 
-    /// The window's traffic lights, at the top-left of every wide desktop window. They
-    /// are the only window buttons, on every platform.
-    pub(super) fn traffic_lights(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The window's traffic lights, at the top-left of every wide desktop window. They are the
+    /// only window buttons everywhere but on Windows, which has [`Self::caption_buttons`].
+    pub(super) fn traffic_lights(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if cfg!(target_os = "windows") {
+            return self.caption_buttons(window, cx);
+        }
         let light =
             |id: &'static str, label: String, base: u32, hover: u32| -> gpui_kit::base::Button {
                 gpui_kit::base::Button::new(id)
@@ -576,6 +579,81 @@ impl Mio {
                     0x30d158,
                 )
                 .on_click(|_, window, _| window.zoom_window()),
+            )
+            .into_any_element()
+    }
+
+    /// Windows' minimize, maximize and close buttons, at the top-right of the window in line
+    /// with the header's tools (the header leaves the room, see `platform::caption_reserve`).
+    fn caption_buttons(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let mode = self.ui_colors();
+        let maximized = window.is_maximized();
+        let button = |id: &'static str,
+                      label: String,
+                      glyph: &'static str,
+                      hover: Hsla,
+                      hover_text: Option<Hsla>| {
+            gpui_kit::base::Button::new(id)
+                .accessibility_label(label)
+                .w(px(40.))
+                .h(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .text_color(color(mode, "--td-text-color-secondary"))
+                .hover(move |style| {
+                    style
+                        .bg(hover)
+                        .text_color(hover_text.unwrap_or(color(mode, "--td-text-color-primary")))
+                })
+                .child(icon(glyph).size(px(16.)))
+        };
+        div()
+            .id("caption-buttons")
+            .test_support()
+            .absolute()
+            // In line with the header's tools: 70px high, 32px buttons.
+            .top(px(19.))
+            .right(px(crate::platform::WINDOWS_CAPTION_MARGIN))
+            .flex()
+            .gap(px(2.))
+            // The window drag handles underneath must not see these presses.
+            .occlude()
+            .child(
+                button(
+                    "minimize",
+                    self.t("common.titleBar.minimize"),
+                    "WindowMinimize",
+                    rgba(0x7d7d7d2e).into(),
+                    None,
+                )
+                .on_click(|_, window, _| window.minimize_window()),
+            )
+            .child(
+                button(
+                    "maximize",
+                    self.t("common.titleBar.maximize"),
+                    if maximized {
+                        "WindowRestore"
+                    } else {
+                        "WindowMaximize"
+                    },
+                    rgba(0x7d7d7d2e).into(),
+                    None,
+                )
+                .on_click(|_, window, _| crate::platform::toggle_maximize(window)),
+            )
+            .child(
+                button(
+                    "close",
+                    self.t("common.titleBar.close"),
+                    "WindowClose",
+                    rgb(0xe81123).into(),
+                    Some(white()),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
             )
             .into_any_element()
     }

@@ -1109,7 +1109,8 @@ impl Mio {
                     .top(px(header_top - 70. * header_idle))
                     .opacity((1. - header_idle).clamp(0., 1.))
                     .when(header_idle >= 1., |header| header.invisible())
-                    .right(px(20.))
+                    // Windows' caption buttons take the corner.
+                    .right(px(20. + crate::platform::caption_reserve()))
                     .child(
                         control(
                             "full-player-settings",

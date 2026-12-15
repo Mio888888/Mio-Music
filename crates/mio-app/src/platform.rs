@@ -139,6 +139,29 @@ fn native_window(
     Ok(handle.hwnd.get() as _)
 }
 
+/// Width the Windows caption buttons take at the top-right, with their margin on both sides;
+/// zero elsewhere, where the traffic lights sit at the top-left.
+pub fn caption_reserve() -> f32 {
+    if cfg!(target_os = "windows") {
+        WINDOWS_CAPTION_WIDTH + 2. * WINDOWS_CAPTION_MARGIN
+    } else {
+        0.
+    }
+}
+
+pub const WINDOWS_CAPTION_WIDTH: f32 = 3. * 40. + 2. * 2.;
+pub const WINDOWS_CAPTION_MARGIN: f32 = 10.;
+
+/// Maximizes the window, or restores it when it is maximized. The Windows backend of GPUI
+/// leaves `zoom_window` empty.
+pub fn toggle_maximize(window: &mut gpui_kit::Window) {
+    #[cfg(target_os = "windows")]
+    if windows_toggle_maximize(window) {
+        return;
+    }
+    window.zoom_window();
+}
+
 /// Mouse-down on app-drawn window chrome (header, brand, lyric overlay): a double click toggles
 /// maximize, anything else starts dragging the window. macOS and Linux have both in GPUI; the
 /// Windows backend leaves `start_window_move` and `titlebar_double_click` empty, and the window
