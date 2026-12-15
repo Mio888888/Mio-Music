@@ -86,7 +86,7 @@ impl Mio {
     /// `.setting-item` of `LyricFontSettings`: rem padding, 22px lines, page-coloured box. The
     /// control keeps its own width, or takes the row (`wide`) and squeezes the text like the
     /// original's select does.
-    fn lyric_font_item(
+    pub(super) fn lyric_font_item(
         &self,
         id: &'static str,
         title: String,
@@ -370,7 +370,10 @@ impl Mio {
                                                                 .child(
                                                                     icon("TD-Check")
                                                                         .size(px(14.))
-                                                                        .text_color(white()),
+                                                                        .text_color(
+                                                                            crate::skin::glass::lit(
+                                                                            ),
+                                                                        ),
                                                                 )
                                                             }),
                                                     )
@@ -545,7 +548,7 @@ impl Mio {
                         .cursor_pointer()
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(white().opacity(0.9))
+                        .text_color(crate::skin::glass::sheet(0.9))
                         .bg(crate::skin::glass::glass_at(0.14))
                         .border_1()
                         .border_color(crate::skin::glass::glass_at(0.3))
@@ -705,14 +708,14 @@ impl Mio {
                     .bg(rgb(hex))
                     .border_2()
                     .border_color(if selected {
-                        white().opacity(0.95)
+                        crate::skin::glass::sheet(0.95)
                     } else {
-                        white().opacity(0.22)
+                        crate::skin::glass::sheet(0.22)
                     })
                     .when(selected, |swatch| {
                         swatch.child(icon("TD-Check").size(px(14.)).text_color(rgb(0x232a31)))
                     })
-                    .hover(|swatch| swatch.border_color(white().opacity(0.7)))
+                    .hover(|swatch| swatch.border_color(crate::skin::glass::sheet(0.7)))
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
                     })
@@ -1023,6 +1026,7 @@ impl Mio {
                         .test_support(),
                     ),
             );
+        let backdrop = self.backdrop_group(cx);
         // The cards are observed under the `parity` feature, which changes their type.
         fn gap<E: Styled + IntoElement>(content: E, margin: f32) -> AnyElement {
             content.mb(px(margin)).into_any_element()
@@ -1036,10 +1040,11 @@ impl Mio {
                 .mb(px(10.))
                 .child(lyric_font.flex_1().min_w_0())
                 .child(desktop_lyric.flex_1().min_w_0());
-            vec![gap(basic, 10.), pair.into_any_element()]
+            vec![gap(basic, 10.), gap(backdrop, 10.), pair.into_any_element()]
         } else {
             vec![
                 gap(basic, 10.),
+                gap(backdrop, 10.),
                 gap(lyric_font, 10.),
                 gap(desktop_lyric, 10.),
             ]

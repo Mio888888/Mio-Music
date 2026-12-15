@@ -170,12 +170,16 @@ impl Mio {
                             .justify_start()
                             .gap(px(8.))
                             .child(
-                                div().p(px(8.)).rounded(px(16.)).bg(white()).child(
-                                    img(qr)
-                                        .size(px(QR))
-                                        .rounded(px(8.))
-                                        .object_fit(ObjectFit::Contain),
-                                ),
+                                div()
+                                    .p(px(8.))
+                                    .rounded(px(16.))
+                                    .bg(crate::skin::glass::lit())
+                                    .child(
+                                        img(qr)
+                                            .size(px(QR))
+                                            .rounded(px(8.))
+                                            .object_fit(ObjectFit::Contain),
+                                    ),
                             )
                             .child(
                                 div()

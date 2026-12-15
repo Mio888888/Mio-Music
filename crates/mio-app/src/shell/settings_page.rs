@@ -492,6 +492,7 @@ impl Mio {
     /// Refreshes everything that holds translated text of its own.
     pub(super) fn apply_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_background_controls(window, cx);
+        self.sync_backdrop_controls(window, cx);
         self.save_preferences();
         let placeholder = self.t("common.searchMusicArtist");
         self.search.update(cx, |state, cx| {
@@ -651,7 +652,7 @@ impl Mio {
                     self.t("common.titleBar.close"),
                     "WindowClose",
                     rgb(0xe81123).into(),
-                    Some(white()),
+                    Some(crate::skin::glass::lit()),
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.request_close(window, cx))),
             )
@@ -680,9 +681,9 @@ impl Mio {
             .gap(px(2.))
             .p(px(3.))
             .rounded_full()
-            .bg(white().opacity(0.07))
+            .bg(crate::skin::glass::sheet(0.07))
             .border_1()
-            .border_color(white().opacity(0.14))
+            .border_color(crate::skin::glass::sheet(0.14))
             .child(self.pills.settings.slider(999.));
         for (index, category) in SECTIONS.into_iter().enumerate() {
             let selected = index == active;

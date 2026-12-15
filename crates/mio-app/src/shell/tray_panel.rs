@@ -473,6 +473,8 @@ fn show_main(main: &mut Mio, window: &mut Window, then: impl FnOnce(&mut Mio)) {
 
 impl Render for TrayPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A window of its own, dark glass: the main window's white ground does not reach it.
+        crate::skin::glass::set_paper(false);
         // The same theme handling as the main window's player bar: its mode, the cover's
         // palette, and the bar's own tint for the header.
         // Nothing of the main view is read while drawing: an entity read in a draw makes this

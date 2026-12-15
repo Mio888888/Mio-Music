@@ -622,6 +622,8 @@ impl Mio {
 
 impl Render for DesktopLyric {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A window of its own, dark glass: the main window's white ground does not reach it.
+        crate::skin::glass::set_paper(false);
         // Everything the window shows, read from the main view in one go.
         let (option, locked, playing, position, title, show, active) = {
             let main = self.main.read(cx);

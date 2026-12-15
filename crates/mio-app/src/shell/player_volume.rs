@@ -18,7 +18,7 @@ impl Mio {
         let active = self.player.song().is_some();
         // The popup is a pane of the same glass as the bar, tinted by the cover; its slider is
         // the pale disc of the cover's hue, never the palette colour the glass is made of.
-        let fill = crate::skin::glass::disc().unwrap_or_else(|| white().opacity(0.92));
+        let fill = crate::skin::glass::disc().unwrap_or_else(|| crate::skin::glass::sheet(0.92));
         let text = palette
             .map(|p| p.text)
             .unwrap_or_else(|| color(mode, "--player-text-idle"));
@@ -172,7 +172,7 @@ impl Mio {
                                         .line_height(relative(1.6))
                                         .mt(px(8.))
                                         .flex_shrink_0()
-                                        .text_color(white().opacity(0.9))
+                                        .text_color(crate::skin::glass::sheet(0.9))
                                         .child(format!(
                                             "{}%",
                                             (self.player.volume * 100.).round() as u32

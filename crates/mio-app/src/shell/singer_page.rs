@@ -487,7 +487,7 @@ impl Mio {
                             .flex()
                             .items_center()
                             .rounded_full()
-                            .bg(white().opacity(0.12))
+                            .bg(crate::skin::glass::sheet(0.12))
                             .text_size(px(12.))
                             .text_color(secondary)
                             .child(count)
@@ -533,9 +533,9 @@ impl Mio {
             .gap(px(4.))
             .p(px(3.))
             .rounded_full()
-            .bg(white().opacity(0.07))
+            .bg(crate::skin::glass::sheet(0.07))
             .border_1()
-            .border_color(white().opacity(0.14))
+            .border_color(crate::skin::glass::sheet(0.14))
             .child(track.slider(999.))
             .children(
                 [SingerTab::Songs, SingerTab::Albums]
@@ -607,7 +607,7 @@ impl Mio {
                     .size_full()
                     .rounded_full()
                     .border_1()
-                    .border_color(white().opacity(0.32)),
+                    .border_color(crate::skin::glass::sheet(0.32)),
             );
         let header = div()
             .relative()
@@ -902,7 +902,7 @@ impl Mio {
                             .size_full()
                             .rounded(px(18.))
                             .border_1()
-                            .border_color(white().opacity(0.18)),
+                            .border_color(crate::skin::glass::sheet(0.18)),
                     ),
             )
             .child(

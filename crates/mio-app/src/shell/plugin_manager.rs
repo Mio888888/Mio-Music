@@ -884,7 +884,7 @@ impl Mio {
                     .px(px(12.))
                     .py(px(8.))
                     .rounded(px(14.))
-                    .bg(white().opacity(0.07));
+                    .bg(crate::skin::glass::sheet(0.07));
                 if plugin.can_play {
                     let id = plugin.id.clone();
                     strip = strip.child(provide(
@@ -1076,7 +1076,7 @@ impl Mio {
                 .py(px(10.))
                 .rounded(px(20.))
                 .border_1()
-                .border_color(white().opacity(0.18))
+                .border_color(crate::skin::glass::sheet(0.18))
                 .bg(glass::panel_fill(false))
                 .child(
                     div()
@@ -1384,7 +1384,7 @@ fn section_header(title: String, count: usize, secondary: Hsla) -> Div {
                 div()
                     .px(px(8.))
                     .rounded_full()
-                    .bg(white().opacity(0.10))
+                    .bg(crate::skin::glass::sheet(0.10))
                     .text_size(px(12.))
                     .text_color(secondary)
                     .child(count.to_string()),
@@ -1405,7 +1405,7 @@ pub(super) fn plugin_card(id: SharedString, lit: bool) -> Stateful<Div> {
         .p(px(16.))
         .rounded(px(20.))
         .border_1()
-        .border_color(white().opacity(if lit { 0.38 } else { 0.18 }))
+        .border_color(crate::skin::glass::sheet(if lit { 0.38 } else { 0.18 }))
         .bg(glass::panel_fill(false))
         .shadow(glass::panel_shadow())
 }
@@ -1450,8 +1450,8 @@ pub(super) fn card_head(
                     None => tile
                         .rounded(px(13.))
                         .border_1()
-                        .border_color(white().opacity(0.24))
-                        .bg(white().opacity(0.12))
+                        .border_color(crate::skin::glass::sheet(0.24))
+                        .bg(crate::skin::glass::sheet(0.12))
                         .text_size(px(17.))
                         .font_weight(FontWeight::BOLD)
                         .child(initial),
@@ -1501,8 +1501,8 @@ pub(super) fn status_pill(text: String, dot: Option<Hsla>) -> Div {
         .py(px(1.))
         .rounded_full()
         .border_1()
-        .border_color(white().opacity(0.20))
-        .bg(white().opacity(0.08))
+        .border_color(crate::skin::glass::sheet(0.20))
+        .bg(crate::skin::glass::sheet(0.08))
         .text_size(px(12.))
         .when(dot.is_none(), |pill| pill.opacity(0.65))
         .when_some(dot, |pill, dot| {
@@ -1516,7 +1516,7 @@ pub(super) fn chip(text: String, text_color: Hsla) -> Div {
         .px(px(9.))
         .py(px(1.))
         .rounded_full()
-        .bg(white().opacity(0.10))
+        .bg(crate::skin::glass::sheet(0.10))
         .text_size(px(12.))
         .text_color(text_color)
         .child(text)
@@ -1541,7 +1541,7 @@ pub(super) fn card_footer() -> Div {
         .gap(px(8.))
         .pt(px(12.))
         .border_t_1()
-        .border_color(white().opacity(0.14))
+        .border_color(crate::skin::glass::sheet(0.14))
 }
 
 /// Rows of equally wide, equally tall cards.
@@ -1588,7 +1588,7 @@ pub(super) fn state_block(
         .px(px(16.))
         .rounded(px(20.))
         .border_1()
-        .border_color(white().opacity(0.18))
+        .border_color(crate::skin::glass::sheet(0.18))
         .bg(glass::panel_fill(false))
         .child(
             div()
@@ -2186,8 +2186,8 @@ impl Render for ConfirmUninstall {
             .p(px(12.))
             .rounded(px(16.))
             .border_1()
-            .border_color(white().opacity(0.14))
-            .bg(white().opacity(0.07))
+            .border_color(crate::skin::glass::sheet(0.14))
+            .bg(crate::skin::glass::sheet(0.07))
             .child(card_head(
                 &self.logo,
                 self.name.clone(),
@@ -2229,7 +2229,7 @@ impl Render for ConfirmUninstall {
             .justify_center()
             .rounded_full()
             .bg(rgb(0xe5484d))
-            .text_color(white())
+            .text_color(crate::skin::glass::lit())
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|style| style.bg(rgb(0xf05a5f)))
             .child(text("settings.plugin.uninstall"))

@@ -1320,6 +1320,43 @@
       "balanceLeft": "Left {percent}%",
       "balanceRight": "Right {percent}%"
     },
+    "windowBackdrop": {
+      "title": "Window background",
+      "kindTitle": "Background style",
+      "kind": {
+        "living": "Living atmosphere",
+        "theme": "Theme colour",
+        "song": "Follow the song",
+        "white": "Pure white",
+        "black": "Pure black",
+        "acrylic": "Acrylic",
+        "custom": "Custom pictures / videos"
+      },
+      "kindDesc": {
+        "living": "Clouds and waves drifting over the gradient (default)",
+        "theme": "A gradient in the theme colour; with the cover-colour theme on it follows the song's cover",
+        "song": "The cover of the song fills the window, keeping its proportions; the rest is cropped",
+        "white": "A pure white background; the interface text turns dark",
+        "black": "A pure black background",
+        "acrylic": "The desktop shows through, blurred; needs system support (Windows / macOS)",
+        "custom": "Your own pictures or videos; add several to rotate them"
+      },
+      "media": "Pictures / videos",
+      "mediaDesc": "PNG, JPG, WebP, GIF (first frame), BMP, and H.264 MP4 / MOV videos",
+      "add": "Add files",
+      "clear": "Clear",
+      "remove": "Remove",
+      "empty": "No files yet; the default background is shown",
+      "interval": "Rotation interval",
+      "intervalDesc": "Several files fade into each other; a video plays to its end before the next one",
+      "dim": "Dimming",
+      "dimDesc": "Darkens the background so text stays clear ({value}%)",
+      "tint": "Tint",
+      "tintDesc": "Lays a dark tint over the blurred desktop so text stays clear ({value}%)",
+      "seconds": "{n} s",
+      "minutes": "{n} min",
+      "hours": "{n} h"
+    },
     "backgroundRender": {
       "title": "Fullscreen Play - Background Effects",
       "presetMode": "Preset Mode",

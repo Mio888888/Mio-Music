@@ -273,6 +273,9 @@ impl PlaybackSession {
 pub struct Preferences {
     #[serde(deserialize_with = "crate::background_config::deserialize")]
     pub background: crate::background_config::BackgroundConfig,
+    /// What the main window's background shows.
+    #[serde(deserialize_with = "crate::window_backdrop::deserialize")]
+    pub window_backdrop: crate::window_backdrop::WindowBackdrop,
     pub dark: bool,
     pub english: bool,
     pub volume: f32,
@@ -372,6 +375,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             background: Default::default(),
+            window_backdrop: Default::default(),
             dark: false,
             english: false,
             volume: 0.5,

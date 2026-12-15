@@ -44,6 +44,9 @@ mod about_page;
 mod album_backdrop;
 mod album_covers;
 mod atmosphere;
+mod backdrop_media;
+mod backdrop_settings;
+mod backdrop_video;
 #[cfg(target_os = "macos")]
 mod background;
 mod background_settings;
@@ -131,6 +134,7 @@ pub struct Mio {
     theme_custom: Option<u32>,
     background_config: crate::background_config::BackgroundConfig,
     background_controls: background_settings::Controls,
+    backdrop_controls: backdrop_settings::Controls,
     background_warning: Option<Instant>,
     _subscriptions: Vec<Subscription>,
     online: Option<Arc<crate::online::Online>>,
@@ -192,6 +196,15 @@ pub struct Mio {
     queue_press: Option<queue_drawer::QueuePress>,
     queue_tip: queue_drawer::QueueTip,
     cover: Option<Arc<Image>>,
+    /// The encoded cover of the song, at full size, for the window background, with a number
+    /// that changes with each cover.
+    cover_source: Option<(u64, Arc<Vec<u8>>)>,
+    cover_serial: u64,
+    window_backdrop: mio_core::window_backdrop::WindowBackdrop,
+    /// What the window's background material is now, so it is set only when it changes.
+    backdrop_material: Option<bool>,
+    /// Whether `apply_theme` last ran for a white window.
+    paper_applied: bool,
     cover_background: Option<Arc<Image>>,
     cover_pixels: Option<Arc<image::RgbaImage>>,
     cover_palette: Option<cover_palette::CoverPalette>,
@@ -475,6 +488,9 @@ impl Mio {
             window,
             cx,
         );
+        let window_backdrop = preferences.window_backdrop.clone().validated();
+        let (backdrop_controls, backdrop_subscriptions) =
+            backdrop_settings::Controls::new(&window_backdrop, preferences.english(), window, cx);
         let (settings_ui, settings_subscriptions) =
             settings_page::SettingsUi::new(&preferences, window, cx);
         let directories = crate::directories::Directories::load(store.as_ref());
@@ -628,9 +644,11 @@ impl Mio {
             english: preferences.english(),
             background_config,
             background_controls,
+            backdrop_controls,
             background_warning: None,
             _subscriptions: background_subscriptions
                 .into_iter()
+                .chain(backdrop_subscriptions)
                 .chain(settings_subscriptions)
                 .chain(effects_subscriptions)
                 .chain(audio_subscriptions)
@@ -704,6 +722,11 @@ impl Mio {
             queue_press: None,
             queue_tip: queue_drawer::QueueTip::default(),
             cover: None,
+            cover_source: None,
+            cover_serial: 0,
+            window_backdrop,
+            backdrop_material: None,
+            paper_applied: false,
             cover_background: None,
             cover_pixels: None,
             cover_palette: None,
@@ -838,9 +861,29 @@ impl Mio {
         self.cover_palette
             .filter(|_| self.app_settings.cover_dynamic_theme)
     }
+    /// The mode the interface is drawn in: the chosen one, unless the window's background is
+    /// one colour (the black one is the dark mode, the white one the light mode).
+    fn effective_mode(&self) -> Mode {
+        use mio_core::window_backdrop::Kind;
+        match self.window_backdrop.kind {
+            Kind::Black => Mode::Dark,
+            Kind::White => Mode::Light,
+            _ => self.mode,
+        }
+    }
+    /// Gives the window the material behind its background: the system's blur for the acrylic
+    /// kind, plain transparency for every other.
+    fn sync_backdrop_material(&mut self, window: &mut Window) {
+        let blurred = self.window_backdrop.kind == mio_core::window_backdrop::Kind::Acrylic;
+        let previous = self.backdrop_material.replace(blurred);
+        // The window starts transparent: nothing to undo until it has been blurred.
+        if previous.unwrap_or(false) != blurred {
+            crate::platform::set_blurred(window, blurred);
+        }
+    }
     fn ui_colors(&self) -> crate::skin::Colors {
         crate::skin::Colors {
-            mode: self.mode,
+            mode: self.effective_mode(),
             song: self.player.song().and(self.theme_palette()).map(|palette| {
                 let rgb = palette.main.to_rgb();
                 crate::skin::SongColors {
@@ -1203,7 +1246,9 @@ impl Mio {
         let caption = crate::platform::caption_reserve();
         let search_width = (width - caption - 540.).clamp(220., 430.);
         let glass = |button: gpui_kit::component::button::Button| {
-            button.border_1().border_color(white().opacity(0.24))
+            button
+                .border_1()
+                .border_color(crate::skin::glass::sheet(0.24))
         };
         div()
             .id("header")
@@ -1254,8 +1299,8 @@ impl Mio {
                                     .is_some_and(|o| !o.sources().is_empty()),
                                 |input| input.prefix(self.discovery_source_menu(cx)),
                             )
-                            .bg(white().opacity(0.14))
-                            .border_color(white().opacity(0.30))
+                            .bg(crate::skin::glass::sheet(0.14))
+                            .border_color(crate::skin::glass::sheet(0.30))
                             .h(px(35.))
                             .pl(px(15.5))
                             .rounded(px(20.))
@@ -1393,6 +1438,7 @@ impl Mio {
     fn preferences_snapshot(&self) -> Preferences {
         Preferences {
             background: self.background_config,
+            window_backdrop: self.window_backdrop.clone(),
             dark: self.mode == Mode::Dark,
             english: self.english,
             volume: self.player.volume,
@@ -1517,10 +1563,10 @@ impl Mio {
             theme.primary = color(colors, "--td-brand-color");
             theme.primary_foreground = color(colors, "--td-text-color-anti");
             // Primary buttons are the brightest pane of glass rather than a solid white block.
-            theme.button_primary = white().opacity(0.26);
-            theme.button_primary_hover = white().opacity(0.36);
-            theme.button_primary_active = white().opacity(0.44);
-            theme.button_primary_foreground = white();
+            theme.button_primary = crate::skin::glass::sheet(0.26);
+            theme.button_primary_hover = crate::skin::glass::sheet(0.36);
+            theme.button_primary_active = crate::skin::glass::sheet(0.44);
+            theme.button_primary_foreground = crate::skin::glass::lit();
             // Outline danger text; solid danger fills keep the kit's fixed red and white label.
             theme.danger = color(colors, "--td-error-color");
             theme.background = overlay;
@@ -1530,25 +1576,25 @@ impl Mio {
             theme.button_active = color(colors, "--td-bg-color-component-active");
             theme.button_foreground = theme.foreground;
             theme.border = color(colors, "--td-border-level-1-color");
-            theme.input = white().opacity(0.30);
+            theme.input = crate::skin::glass::sheet(0.30);
             theme.muted = color(colors, "--td-bg-color-component");
             theme.muted_foreground = color(colors, "--td-text-color-placeholder");
             theme.secondary = color(colors, "--td-bg-color-secondarycontainer");
             theme.secondary_foreground = color(colors, "--td-text-color-secondary");
             theme.popover = overlay;
             theme.popover_foreground = theme.foreground;
-            theme.accent = white().opacity(0.14);
+            theme.accent = crate::skin::glass::sheet(0.14);
             theme.accent_foreground = theme.foreground;
-            theme.list_hover = white().opacity(0.12);
-            theme.ring = white().opacity(0.55);
-            theme.caret = white();
-            theme.selection = white().opacity(0.30);
+            theme.list_hover = crate::skin::glass::sheet(0.12);
+            theme.ring = crate::skin::glass::sheet(0.55);
+            theme.caret = crate::skin::glass::lit();
+            theme.selection = crate::skin::glass::sheet(0.30);
             theme.switch = Hsla::from(rgb(0x1c2836)).opacity(0.42);
-            theme.switch_thumb = white();
-            theme.slider_bar = white();
-            theme.slider_thumb = white();
-            theme.scrollbar_thumb = white().opacity(0.24);
-            theme.scrollbar_thumb_hover = white().opacity(0.42);
+            theme.switch_thumb = crate::skin::glass::lit();
+            theme.slider_bar = crate::skin::glass::lit();
+            theme.slider_thumb = crate::skin::glass::lit();
+            theme.scrollbar_thumb = crate::skin::glass::sheet(0.24);
+            theme.scrollbar_thumb_hover = crate::skin::glass::sheet(0.42);
             theme.overlay = color(colors, "--td-mask-active");
         });
     }
@@ -1687,6 +1733,7 @@ impl Mio {
             .song()
             .filter(|song| crate::online::is_online(song))
             .map(|song| crate::image_cache::song_key(&song.id));
+        let source = Arc::new(bytes.clone());
         let task = cx.background_executor().spawn(async move {
             if let Some(key) = song_cover_key {
                 crate::image_cache::write(&key, &bytes);
@@ -1720,6 +1767,8 @@ impl Mio {
                 {
                     if let Some((cover, background, pixels, accent, background_pixels)) = cover {
                         this.cover = Some(cover);
+                        this.cover_serial += 1;
+                        this.cover_source = Some((this.cover_serial, source));
                         this.cover_background = Some(background);
                         this.cover_pixels = Some(pixels);
                         // Original analysis cache holds 50 covers in insertion order.
@@ -1990,8 +2039,8 @@ impl Mio {
                 if self.full_player_open
                     && (!self.background_config.enabled || self.cover_background.is_none())
                 {
-                    palette.text = white().opacity(0.6);
-                    palette.hover = white();
+                    palette.text = crate::skin::glass::sheet(0.6);
+                    palette.hover = crate::skin::glass::lit();
                 }
                 palette
             });
@@ -2035,7 +2084,7 @@ impl Mio {
                             // A disc of the cover's own glass, not a grey one.
                             crate::skin::glass::glass_at(0.26)
                         } else {
-                            white()
+                            crate::skin::glass::lit()
                         }
                     } else {
                         transparent_black()
@@ -2044,7 +2093,7 @@ impl Mio {
                         if palette.is_some() {
                             crate::skin::glass::glass_at(0.5)
                         } else {
-                            white().opacity(0.88)
+                            crate::skin::glass::sheet(0.88)
                         }
                     } else {
                         transparent_black()
@@ -2139,8 +2188,11 @@ impl Mio {
                     .rounded_t(radius)
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(white().opacity(if floating { 0.10 } else { 0.05 }), 0.),
-                        linear_color_stop(white().opacity(0.0), 1.),
+                        linear_color_stop(
+                            crate::skin::glass::sheet(if floating { 0.10 } else { 0.05 }),
+                            0.,
+                        ),
+                        linear_color_stop(crate::skin::glass::sheet(0.0), 1.),
                     )),
             )
             .when(cfg!(target_os = "macos"), |bar| {
@@ -2259,7 +2311,7 @@ impl Mio {
                                         .items_center()
                                         .justify_center()
                                         .rounded(px(12.))
-                                        .bg(white().opacity(0.12))
+                                        .bg(crate::skin::glass::sheet(0.12))
                                         .child(
                                             icon("TD-Music").size(px(18.)).text_color(clock_color),
                                         ),
@@ -2410,7 +2462,7 @@ impl Mio {
                                     disc.unwrap_or_else(|| color(mode, "--player-btn-bg-idle"))
                                 } else {
                                     // Dark ink needs the bright disc on the dark player.
-                                    white().opacity(0.9)
+                                    crate::skin::glass::sheet(0.9)
                                 })
                                 .disabled(!usable)
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
@@ -2529,7 +2581,22 @@ impl Render for Mio {
     #[allow(refining_impl_trait)]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // Every view of this frame, whichever page it belongs to, tints its glass with the cover.
-        crate::skin::glass::set_accent(self.accent_base());
+        // A white window draws dark ink on thin veils, except under the full player, which keeps
+        // its own darkness.
+        let paper = self.window_backdrop.light_ground() && self.player_motion.visibility < 0.5;
+        crate::skin::glass::set_paper(paper);
+        crate::skin::glass::set_accent(if paper { None } else { self.accent_base() });
+        if self.paper_applied != paper {
+            self.paper_applied = paper;
+            // The kit's colours are set by `apply_theme`, which must not run inside a render.
+            let this = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.apply_theme(cx);
+                    cx.notify();
+                });
+            });
+        }
         crate::platform::sync_corner(window);
         crate::skin::glass::set_theme_color(
             self.static_theme_hex().unwrap_or(crate::skin::glass::GREEN),
@@ -2601,11 +2668,15 @@ impl Render for Mio {
         window.set_rem_size(px(mio_tokens::rem_size(f32::from(size.width))));
         // Settings have their own layout.
         let accent = self.accent_base();
-        let (mode, playing) = (self.mode, self.player.status == Status::Playing);
+        let (mode, playing) = (self.effective_mode(), self.player.status == Status::Playing);
         let covered = self.full_player_open && self.player_motion.visibility >= 1.;
+        let cover_source = self.cover.as_ref().and(self.cover_source.clone());
+        let backdrop = self.window_backdrop.clone();
         self.atmosphere.update(cx, |atmosphere, cx| {
-            atmosphere.follow(mode, accent, playing, covered, cx)
+            atmosphere.set_cover(cover_source, cx);
+            atmosphere.follow(mode, accent, playing, covered, &backdrop, cx)
         });
+        self.sync_backdrop_material(window);
         let living = self.atmosphere.clone();
         let atmosphere = || living.clone();
         let framed = |page: AnyElement, colors: crate::skin::Colors| {

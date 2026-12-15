@@ -620,7 +620,7 @@ impl Mio {
                         .items_center()
                         .justify_center()
                         .p(px(8.))
-                        .text_color(white())
+                        .text_color(crate::skin::glass::lit())
                         .child(icon("Playlist-Edit-Cover").size(px(if compact {
                             18.
                         } else {

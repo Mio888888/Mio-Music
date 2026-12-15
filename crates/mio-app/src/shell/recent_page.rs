@@ -90,7 +90,7 @@ impl Mio {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .bg(white().opacity(0.12))
+                    .bg(crate::skin::glass::sheet(0.12))
                     .child(icon("TD-Time").size(px(26.))),
             )
             .child(
@@ -230,7 +230,7 @@ impl Mio {
             .rounded(px(14.))
             .border_1()
             .border_color(if playing {
-                white().opacity(0.48)
+                crate::skin::glass::sheet(0.48)
             } else {
                 transparent_black()
             })

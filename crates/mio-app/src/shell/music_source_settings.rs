@@ -329,8 +329,8 @@ impl Mio {
                 .p(px(16.))
                 .rounded(px(18.))
                 .border_1()
-                .border_color(white().opacity(0.14))
-                .bg(white().opacity(0.06))
+                .border_color(crate::skin::glass::sheet(0.14))
+                .bg(crate::skin::glass::sheet(0.06))
                 .text_center()
                 .child(
                     div()
@@ -340,8 +340,8 @@ impl Mio {
                         .items_center()
                         .justify_center()
                         .border_1()
-                        .border_color(white().opacity(0.30))
-                        .bg(white().opacity(0.14))
+                        .border_color(crate::skin::glass::sheet(0.30))
+                        .bg(crate::skin::glass::sheet(0.14))
                         .text_size(px(13.))
                         .font_weight(FontWeight::BOLD)
                         .child(number),
@@ -369,8 +369,8 @@ impl Mio {
                     .items_center()
                     .justify_center()
                     .border_1()
-                    .border_color(white().opacity(0.28))
-                    .bg(white().opacity(0.10))
+                    .border_color(crate::skin::glass::sheet(0.28))
+                    .bg(crate::skin::glass::sheet(0.10))
                     .child(glyph("chajian").size(px(34.))),
             )
             .child(
@@ -458,7 +458,7 @@ impl Mio {
                 .flex_col()
                 .px(px(14.))
                 .border_l_1()
-                .border_color(white().opacity(0.14))
+                .border_color(crate::skin::glass::sheet(0.14))
                 .child(div().text_size(px(12.)).text_color(secondary).child(label))
                 .child(
                     div()
@@ -529,7 +529,7 @@ impl Mio {
             let tag = own_quality.map(|quality| {
                 let fg: Hsla = match tier(&quality) {
                     Tier::Standard => secondary,
-                    Tier::Lossless => white(),
+                    Tier::Lossless => crate::skin::glass::lit(),
                     Tier::HiRes => rgb(0xffd28c).into(),
                 };
                 plugin_manager::chip(self.quality_name(&quality), fg)
@@ -547,10 +547,12 @@ impl Mio {
                     .p(px(12.))
                     .rounded(px(18.))
                     .border_1()
-                    .border_color(white().opacity(if active { 0.60 } else { 0.16 }))
-                    .bg(white().opacity(if active { 0.18 } else { 0.06 }))
+                    .border_color(crate::skin::glass::sheet(if active { 0.60 } else { 0.16 }))
+                    .bg(crate::skin::glass::sheet(if active { 0.18 } else { 0.06 }))
                     .cursor_pointer()
-                    .hover(move |card| card.bg(white().opacity(if active { 0.20 } else { 0.11 })))
+                    .hover(move |card| {
+                        card.bg(crate::skin::glass::sheet(if active { 0.20 } else { 0.11 }))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| this.select_music_source(&id, cx)))
                     .child(
                         div()
@@ -558,7 +560,7 @@ impl Mio {
                             .flex_shrink_0()
                             .rounded(px(13.))
                             .overflow_hidden()
-                            .bg(white().opacity(0.12))
+                            .bg(crate::skin::glass::sheet(0.12))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -585,9 +587,9 @@ impl Mio {
                             .items_center()
                             .justify_center()
                             .border_1()
-                            .border_color(white().opacity(if active { 1. } else { 0.30 }))
+                            .border_color(crate::skin::glass::sheet(if active { 1. } else { 0.30 }))
                             .when(active, |mark| {
-                                mark.bg(white())
+                                mark.bg(crate::skin::glass::lit())
                                     .text_color(color(mode, "--td-text-color-anti"))
                                     .text_size(px(12.))
                                     .child("✓")
@@ -609,32 +611,33 @@ impl Mio {
             for quality in &declared {
                 let active = selected_quality.as_deref() == Some(quality.as_str());
                 let value = quality.clone();
-                rows = rows.child(
-                    div()
-                        .id(SharedString::from(format!("quality-tag-{quality}")))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.))
-                        .px(px(14.))
-                        .py(px(6.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(white().opacity(if active { 0.50 } else { 0. }))
-                        .when(active, |row| {
-                            row.bg(white().opacity(0.18))
-                                .font_weight(FontWeight::SEMIBOLD)
-                        })
-                        .cursor_pointer()
-                        .hover(move |row| row.bg(white().opacity(if active { 0.20 } else { 0.10 })))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| {
+                rows =
+                    rows.child(
+                        div()
+                            .id(SharedString::from(format!("quality-tag-{quality}")))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .px(px(14.))
+                            .py(px(6.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(crate::skin::glass::sheet(if active { 0.50 } else { 0. }))
+                            .when(active, |row| {
+                                row.bg(crate::skin::glass::sheet(0.18))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .cursor_pointer()
+                            .hover(move |row| {
+                                row.bg(crate::skin::glass::sheet(if active { 0.20 } else { 0.10 }))
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select_music_quality(&value, cx)
-                            }),
-                        )
-                        .child(div().min_w_0().truncate().child(self.quality_name(quality)))
-                        .when(active, |row| row.child("✓")),
-                );
+                            }))
+                            .child(div().min_w_0().truncate().child(self.quality_name(quality)))
+                            .when(active, |row| row.child("✓")),
+                    );
             }
             pane("music-quality")
                 .gap(px(10.))

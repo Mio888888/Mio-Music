@@ -162,8 +162,16 @@ impl Mio {
                     .text_size(px(13.))
                     .min_h(px(0.))
                     .border_1()
-                    .border_color(white().opacity(if selected { 0.62 } else { 0.14 }))
-                    .bg(white().opacity(if selected { 0.22 } else { 0.07 }))
+                    .border_color(crate::skin::glass::sheet(if selected {
+                        0.62
+                    } else {
+                        0.14
+                    }))
+                    .bg(crate::skin::glass::sheet(if selected {
+                        0.22
+                    } else {
+                        0.07
+                    }))
                     .when(selected, |chip| chip.font_weight(FontWeight::SEMIBOLD))
                     .text_color(color(
                         mode,
@@ -173,7 +181,13 @@ impl Mio {
                             "--td-text-color-secondary"
                         },
                     ))
-                    .hover(move |chip| chip.bg(white().opacity(if selected { 0.24 } else { 0.13 })))
+                    .hover(move |chip| {
+                        chip.bg(crate::skin::glass::sheet(if selected {
+                            0.24
+                        } else {
+                            0.13
+                        }))
+                    })
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.song_view.search_online != online
@@ -750,7 +764,7 @@ impl Mio {
             .rounded(px(14.))
             .border_1()
             .border_color(if playing {
-                white().opacity(0.48)
+                crate::skin::glass::sheet(0.48)
             } else {
                 transparent_black()
             })

@@ -341,10 +341,10 @@ impl Mio {
                     .size(px(ORB))
                     .rounded_full()
                     // The one pale disc of the page, with dark ink, as on the player's play button.
-                    .bg(glass::disc().unwrap_or_else(|| white().opacity(0.92)))
+                    .bg(glass::disc().unwrap_or_else(|| crate::skin::glass::sheet(0.92)))
                     .text_color(rgb(0x232a31))
                     .border_1()
-                    .border_color(white().opacity(0.6))
+                    .border_color(crate::skin::glass::sheet(0.6))
                     .shadow(glass::dock_shadow(true))
                     .disabled(busy && !self.recognition.microphone)
                     .child(if busy {
@@ -395,7 +395,8 @@ impl Mio {
                                 .w(px(260. * (seconds as f32 / 15.).clamp(0., 1.)))
                                 .h_full()
                                 .rounded_full()
-                                .bg(glass::disc().unwrap_or_else(|| white().opacity(0.92))),
+                                .bg(glass::disc()
+                                    .unwrap_or_else(|| crate::skin::glass::sheet(0.92))),
                         ),
                 )
                 .child(
@@ -783,16 +784,20 @@ impl Pill {
             .font_weight(FontWeight::MEDIUM)
             .border_1()
             .when(primary, |pill| {
-                pill.bg(glass::disc().unwrap_or_else(|| white().opacity(0.92)))
-                    .border_color(white().opacity(0.6))
+                pill.bg(glass::disc().unwrap_or_else(|| crate::skin::glass::sheet(0.92)))
+                    .border_color(crate::skin::glass::sheet(0.6))
                     .text_color(rgb(0x232a31))
-                    .hover(|style| style.bg(white().opacity(0.98)))
+                    .hover(|style| style.bg(crate::skin::glass::sheet(0.98)))
             })
             .when(!primary, |pill| {
                 pill.bg(glass::glass_at(0.14))
                     .border_color(glass::glass_at(0.3))
-                    .text_color(white().opacity(0.9))
-                    .hover(|style| style.bg(glass::glass_at(0.26)).text_color(white()))
+                    .text_color(crate::skin::glass::sheet(0.9))
+                    .hover(|style| {
+                        style
+                            .bg(glass::glass_at(0.26))
+                            .text_color(crate::skin::glass::lit())
+                    })
             })
             .active(|style| style.opacity(0.88))
             .when_some(self.glyph, |pill, glyph| {

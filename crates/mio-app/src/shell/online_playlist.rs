@@ -640,7 +640,7 @@ impl Mio {
             .items_center()
             .border_1()
             .border_color(if playing {
-                white().opacity(0.48)
+                crate::skin::glass::sheet(0.48)
             } else {
                 transparent_black()
             })

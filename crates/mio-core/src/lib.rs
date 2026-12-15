@@ -46,3 +46,4 @@ pub mod dlna;
 pub mod lan_transfer;
 
 pub mod visuals;
+pub mod window_backdrop;

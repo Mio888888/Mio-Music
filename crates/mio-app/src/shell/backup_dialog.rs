@@ -505,7 +505,7 @@ impl Render for BackupDialog {
         let solid_style = |fill: Hsla, cx: &mut Context<Self>| {
             ButtonCustomVariant::new(cx)
                 .color(fill)
-                .foreground(white())
+                .foreground(crate::skin::glass::lit())
                 .hover(fill.opacity(0.9))
                 .active(fill.opacity(0.8))
         };

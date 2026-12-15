@@ -263,7 +263,7 @@ impl Render for NetworkImport {
         let brand = color(self.colors, "--td-brand-color");
         let save = ButtonCustomVariant::new(cx)
             .color(brand)
-            .foreground(white())
+            .foreground(crate::skin::glass::lit())
             .hover(color(self.colors, "--td-brand-color-hover"))
             .active(color(self.colors, "--td-brand-color-active"));
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window);

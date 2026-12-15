@@ -122,7 +122,7 @@ impl Mio {
                                 ring(
                                     window,
                                     (60. + eased * 330. + index as f32 * 24.) * scale,
-                                    white().opacity((1. - age) * 0.3),
+                                    crate::skin::glass::sheet((1. - age) * 0.3),
                                 );
                             }
                         }
@@ -193,7 +193,7 @@ impl Mio {
                                         8. + ((elapsed * 3. + i as f32 * 0.9).sin() + 1.) * 7.
                                     }))
                                     .rounded(px(2.))
-                                    .bg(white().opacity(0.88))
+                                    .bg(crate::skin::glass::sheet(0.88))
                             })),
                     ),
             )
@@ -224,7 +224,7 @@ impl Mio {
                                 .border_color(glass::glass_at(0.3))
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(white().opacity(0.92))
+                                .text_color(crate::skin::glass::sheet(0.92))
                                 .hover(|style| style.bg(glass::glass_at(0.22)))
                                 .active(|style| style.opacity(0.88))
                                 // The time that is left runs out along the pill.

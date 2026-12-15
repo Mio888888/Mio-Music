@@ -625,7 +625,7 @@ impl Mio {
                                 .items_center()
                                 .justify_center()
                                 .rounded_full()
-                                .bg(white().opacity(0.12))
+                                .bg(crate::skin::glass::sheet(0.12))
                                 .child(icon("TD-ViewList").size(px(26.))),
                         )
                         .child(
@@ -728,7 +728,11 @@ impl Mio {
             )
             .size(px(30.))
             // Plain white on the dark pill, whatever the artwork behind it.
-            .icon(icon(name).size(px(17.)).text_color(white()))
+            .icon(
+                icon(name)
+                    .size(px(17.))
+                    .text_color(crate::skin::glass::lit()),
+            )
         };
         let art = div()
             .relative()
@@ -767,7 +771,7 @@ impl Mio {
                     .inset_0()
                     .rounded(px(radius))
                     .border_1()
-                    .border_color(white().opacity(0.28)),
+                    .border_color(crate::skin::glass::sheet(0.28)),
             )
             .when(playlist.favorite, |art| {
                 art.child(
@@ -798,7 +802,7 @@ impl Mio {
                     .rounded_full()
                     .bg(rgba(0x16202cc4))
                     .border_1()
-                    .border_color(white().opacity(0.18))
+                    .border_color(crate::skin::glass::sheet(0.18))
                     .opacity(0.)
                     .group_hover(group.clone(), |tools| tools.opacity(1.))
                     .child(
@@ -869,8 +873,8 @@ impl Mio {
                         .justify_center()
                         .rounded_full()
                         .cursor_pointer()
-                        .bg(white().opacity(0.92))
-                        .hover(|play| play.bg(white()))
+                        .bg(crate::skin::glass::sheet(0.92))
+                        .hover(|play| play.bg(crate::skin::glass::lit()))
                         .shadow_lg()
                         .child(glyph("bofang").text_size(px(17.)).text_color(rgb(0x232a31)))
                         .on_click(cx.listener(
@@ -964,7 +968,7 @@ impl Mio {
                                 div()
                                     .px(px(6.))
                                     .rounded_full()
-                                    .bg(white().opacity(0.12))
+                                    .bg(crate::skin::glass::sheet(0.12))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color(mode, "--td-text-color-secondary"))
                                     .child(playlist.source.to_uppercase()),

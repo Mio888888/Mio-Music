@@ -1,7 +1,7 @@
 #[cfg(target_os = "macos")]
 pub fn configure(window: &mut gpui_kit::Window) -> Result<(), String> {
     use cocoa::{
-        appkit::{NSColor, NSWindow, NSWindowButton},
+        appkit::{NSWindow, NSWindowButton},
         base::{YES, id, nil},
     };
     use objc::{msg_send, sel, sel_impl};
@@ -28,6 +28,19 @@ pub fn configure(window: &mut gpui_kit::Window) -> Result<(), String> {
                 let _: () = msg_send![control, setHidden: YES];
             }
         }
+        tint_background(native_window);
+    }
+    Ok(())
+}
+
+/// The glass tint of the macOS window behind its transparent background.
+#[cfg(target_os = "macos")]
+unsafe fn tint_background(native_window: cocoa::base::id) {
+    use cocoa::{
+        appkit::{NSColor, NSWindow},
+        base::nil,
+    };
+    unsafe {
         native_window.setBackgroundColor_(NSColor::colorWithRed_green_blue_alpha_(
             nil,
             50. / 255.,
@@ -36,7 +49,6 @@ pub fn configure(window: &mut gpui_kit::Window) -> Result<(), String> {
             0.45,
         ));
     }
-    Ok(())
 }
 /// Windows: the window's corners are the app's to draw (see [`corner`]), so the system's own
 /// rounding and its 1px border are switched off. Windows 11 would otherwise clip and outline
@@ -102,6 +114,7 @@ pub fn sync_corner(window: &gpui_kit::Window) {
     let square = window.is_fullscreen()
         || (!cfg!(target_os = "macos")
             && (window.is_maximized()
+                || BLURRED.load(std::sync::atomic::Ordering::Relaxed)
                 || matches!(
                     window.window_decorations(),
                     gpui_kit::Decorations::Client { tiling } if tiling.is_tiled()
@@ -114,6 +127,26 @@ pub fn sync_corner(window: &gpui_kit::Window) {
     } else {
         corner()
     });
+}
+
+static BLURRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Blurs the desktop behind the window (the acrylic background) or gives the plain transparent
+/// window back. On Windows the blur fills the window's rectangle, so the window is drawn with
+/// square corners while it is on (see [`sync_corner`]); macOS clips it to its own corners.
+pub fn set_blurred(window: &mut gpui_kit::Window, blurred: bool) {
+    BLURRED.store(blurred, std::sync::atomic::Ordering::Relaxed);
+    window.set_background_appearance(if blurred {
+        gpui_kit::WindowBackgroundAppearance::Blurred
+    } else {
+        gpui_kit::WindowBackgroundAppearance::Transparent
+    });
+    // Setting the appearance replaces the tint of the macOS window.
+    #[cfg(target_os = "macos")]
+    if !blurred && let Ok(native) = native_window(window) {
+        // SAFETY: `native` is the live NSWindow of this window, on the main thread.
+        unsafe { tint_background(native) };
+    }
 }
 
 /// The native window of a GPUI window, on the main thread only.

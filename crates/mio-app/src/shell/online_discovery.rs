@@ -384,12 +384,14 @@ impl Mio {
                     .items_center()
                     .rounded_full()
                     .border_1()
-                    .border_color(white().opacity(if active { 0.55 } else { 0.12 }))
+                    .border_color(crate::skin::glass::sheet(if active { 0.55 } else { 0.12 }))
                     .text_size(px(13.))
                     .text_color(if active { primary } else { secondary })
                     .when(active, |chip| chip.font_weight(FontWeight::SEMIBOLD))
-                    .bg(white().opacity(if active { 0.22 } else { 0.06 }))
-                    .hover(move |s| s.bg(white().opacity(if active { 0.24 } else { 0.13 })))
+                    .bg(crate::skin::glass::sheet(if active { 0.22 } else { 0.06 }))
+                    .hover(move |s| {
+                        s.bg(crate::skin::glass::sheet(if active { 0.24 } else { 0.13 }))
+                    })
                     .child(name)
             };
             let mut categories = div()
@@ -432,7 +434,7 @@ impl Mio {
                 format!("{} ▾", self.t("music.playlistCategory.moreCategory")),
                 false,
             )
-            .border_color(white().opacity(0.30))
+            .border_color(crate::skin::glass::sheet(0.30))
             .on_click(cx.listener(|this, _, _, cx| {
                 let state = &mut this.online_discovery;
                 let just_closed = state
@@ -677,7 +679,7 @@ impl Mio {
                 .bg(black().opacity(0.60))
                 .text_size(px(11.))
                 .line_height(px(19.))
-                .text_color(white())
+                .text_color(crate::skin::glass::lit())
         };
         let plays = self
             .online_discovery
@@ -695,7 +697,11 @@ impl Mio {
                     count.to_string()
                 };
                 badge()
-                    .child(icon("Play").size(px(11.)).text_color(white()))
+                    .child(
+                        icon("Play")
+                            .size(px(11.))
+                            .text_color(crate::skin::glass::lit()),
+                    )
                     .child(label)
             });
         let songs = card.song_count.filter(|n| *n > 0).map(|count| {
@@ -731,7 +737,7 @@ impl Mio {
                     .inset_0()
                     .rounded(px(COVER_RADIUS))
                     .border_1()
-                    .border_color(white().opacity(0.28)),
+                    .border_color(crate::skin::glass::sheet(0.28)),
             )
             .when(plays.is_some() || songs.is_some(), |art| {
                 art.child(
@@ -827,7 +833,7 @@ impl Mio {
                 .pt(px(40.))
                 .px(px(12.))
                 .pb(px(12.))
-                .text_color(white())
+                .text_color(crate::skin::glass::lit())
                 .bg(linear_gradient(
                     180.,
                     linear_color_stop(transparent_black(), 0.),

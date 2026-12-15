@@ -22,7 +22,7 @@ impl Mio {
         let manage = self.t("music.find.goToPluginManage");
 
         let ink = rgb(0x232a31);
-        let disc = glass::disc().unwrap_or_else(|| white().opacity(0.92));
+        let disc = glass::disc().unwrap_or_else(|| crate::skin::glass::sheet(0.92));
         // The way in, as the page's only pane: the app's mark in rings of glass, what to do,
         // and the one button that does it.
         let ring = |inset: f32, fill: f32, edge: f32| {
@@ -100,12 +100,12 @@ impl Mio {
                     .cursor_pointer()
                     .bg(disc)
                     .border_1()
-                    .border_color(white().opacity(0.6))
+                    .border_color(crate::skin::glass::sheet(0.6))
                     .shadow(glass::dock_shadow(false))
                     .text_color(ink)
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .hover(|style| style.bg(white().opacity(0.98)))
+                    .hover(|style| style.bg(crate::skin::glass::sheet(0.98)))
                     .active(|style| style.opacity(0.9))
                     .child(manage)
                     .child(icon("Right").size(px(16.)))

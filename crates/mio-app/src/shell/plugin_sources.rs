@@ -277,7 +277,7 @@ impl Mio {
             .p(px(14.))
             .rounded(px(20.))
             .border_1()
-            .border_color(white().opacity(0.18))
+            .border_color(crate::skin::glass::sheet(0.18))
             .bg(glass::panel_fill(false))
             .child(
                 div()

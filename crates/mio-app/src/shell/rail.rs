@@ -420,8 +420,8 @@ impl Mio {
                             .rounded(px(999.))
                             .cursor_pointer()
                             .when(active, |item| item.shadow(selected_shadow()))
-                            .text_color(white().opacity(if active { 1. } else { 0.74 }))
-                            .hover(|style| style.text_color(white()))
+                            .text_color(crate::skin::glass::sheet(if active { 1. } else { 0.74 }))
+                            .hover(|style| style.text_color(crate::skin::glass::lit()))
                             .child(icon(name).size(px(22. * (1. + lift * 0.11 + near * 0.025))))
                             // A plugin has a newer version.
                             .when(updates && page == Page::Sources, |item| {
@@ -434,7 +434,7 @@ impl Mio {
                                         .rounded_full()
                                         .bg(rgb(super::glass_pill::UPDATE_COLOUR))
                                         .border_1()
-                                        .border_color(white().opacity(0.9)),
+                                        .border_color(crate::skin::glass::sheet(0.9)),
                                 )
                             })
                             .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))

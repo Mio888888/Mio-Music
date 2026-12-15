@@ -426,7 +426,7 @@ impl Render for PlaylistAdd {
             .active(primary.opacity(0.06));
         let save = ButtonCustomVariant::new(cx)
             .color(brand)
-            .foreground(white())
+            .foreground(crate::skin::glass::lit())
             .hover(color(self.colors, "--td-brand-color-hover"))
             .active(color(self.colors, "--td-brand-color-active"));
         let query = self.search.read(cx).value().trim().to_lowercase();

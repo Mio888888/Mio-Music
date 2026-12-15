@@ -53,6 +53,38 @@ fn white_at(alpha: f32) -> Hsla {
     white().opacity(alpha)
 }
 
+/// The ink of the interface on a white window.
+const PAPER_INK: u32 = 0x1b2733;
+
+thread_local! {
+    // Set once per frame by the main window, like the cover tint.
+    static PAPER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the main window is drawn on a white ground: dark ink and thin dark veils instead of
+/// white glass. The full player, the tray panel and the desktop lyric keep their own darkness.
+pub fn set_paper(on: bool) {
+    PAPER.with(|paper| paper.set(on));
+}
+
+pub fn paper() -> bool {
+    PAPER.with(std::cell::Cell::get)
+}
+
+/// White at `alpha`; on a white window, the ink at about half of it (a hairline, a hover).
+pub fn sheet(alpha: f32) -> Hsla {
+    if paper() {
+        solid(PAPER_INK).opacity(alpha * 0.55)
+    } else {
+        white_at(alpha)
+    }
+}
+
+/// White, or the ink on a white window: what text and icons drawn "in white" become there.
+pub fn lit() -> Hsla {
+    if paper() { solid(PAPER_INK) } else { white() }
+}
+
 fn solid(hex: u32) -> Hsla {
     Hsla::from(rgb(hex))
 }
@@ -169,6 +201,9 @@ fn rgba(rgb: [f32; 3], alpha: f32) -> Hsla {
 
 /// White glass at `alpha`, tinted with the cover's hue when there is one.
 pub fn glass_at(alpha: f32) -> Hsla {
+    if paper() {
+        return solid(PAPER_INK).opacity(alpha * 0.45);
+    }
     match tints() {
         // A touch more body than plain white glass, so the hue carries.
         Some(tints) => rgba(tints.glass, (alpha * tints.body).min(1.)),
@@ -189,6 +224,9 @@ fn brand(pick: impl Fn(&Tints) -> [f32; 3], plain: Hsla) -> Hsla {
 
 /// The glass value of a colour token, or `None` for a token that keeps its original value.
 pub fn color(mode: Mode, key: &str) -> Option<Hsla> {
+    if paper() {
+        return paper_color(key);
+    }
     let dark = mode == Mode::Dark;
     Some(match key {
         "--td-text-color-primary"
@@ -298,9 +336,32 @@ pub fn color(mode: Mode, key: &str) -> Option<Hsla> {
     })
 }
 
+/// The tokens that differ from the original light theme on a white window: the accent is a
+/// dark pill rather than white glass. Every other token keeps the light theme's value.
+fn paper_color(key: &str) -> Option<Hsla> {
+    Some(match key {
+        "--td-brand-color" | "--search-keyword-color" => solid(0x1f2a36),
+        "--td-brand-color-hover" => solid(0x2b3948),
+        "--td-brand-color-active"
+        | "--td-brand-color-6"
+        | "--td-brand-color-7"
+        | "--td-brand-color-8" => solid(0x111a24),
+        "--td-brand-color-focus" | "--td-brand-color-light" => glass_at(0.30),
+        "--td-brand-color-1" => glass_at(0.18),
+        "--td-brand-color-3" => glass_at(0.60),
+        "--td-brand-color-4" => glass_at(0.36),
+        "--td-brand-color-5" => glass_at(0.45),
+        "--td-text-color-anti" => white(),
+        _ => return None,
+    })
+}
+
 /// Fill of anything floating above the page: menus, drawers, dialogs, toasts. Nearly opaque,
 /// so it stays readable where the renderer cannot blur what is behind it.
 pub fn overlay(mode: Mode) -> Hsla {
+    if paper() {
+        return tint(0xffffff, 0.98);
+    }
     let (base, alpha) = match mode {
         Mode::Light => (0x2c3a4e, 0.96),
         Mode::Dark => (0x1a2534, 0.97),
@@ -322,6 +383,9 @@ pub fn overlay(mode: Mode) -> Hsla {
 
 /// The hairline of a floating surface.
 pub fn overlay_border() -> Hsla {
+    if paper() {
+        return solid(PAPER_INK).opacity(0.14);
+    }
     white_at(0.42)
 }
 
@@ -430,6 +494,14 @@ pub fn panel_shadow() -> Vec<BoxShadow> {
 
 /// `.mio-glass-panel` / `.liquid-player-dock`: the lit gradient of a resting pane.
 pub fn panel_fill(strong: bool) -> Background {
+    if paper() {
+        return linear_gradient(
+            172.,
+            linear_color_stop(tint(0xffffff, 0.96), 0.),
+            linear_color_stop(tint(0xf3f6f9, 0.96), 1.),
+        )
+        .color_space(ColorSpace::Srgb);
+    }
     let (top, bottom) = if strong { (0.32, 0.11) } else { (0.25, 0.08) };
     linear_gradient(
         172.,

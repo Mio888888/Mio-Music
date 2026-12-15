@@ -11,11 +11,27 @@ pub mod glass;
 pub use dynamic_theme::{Colors, SongColors};
 
 pub fn color(mode: impl Into<Colors>, key: &str) -> Hsla {
-    let colors = mode.into();
+    let mut colors = mode.into();
+    // On a white window the original light theme is the palette, without a cover's colours.
+    if glass::paper() {
+        colors = Colors {
+            mode: mio_tokens::Mode::Light,
+            song: None,
+        };
+    }
     let mode = colors.mode;
     // The glass palette comes first: a cover colour tints the canvas, never the ink.
     if let Some(value) = glass::color(mode, key) {
         return value;
+    }
+    if glass::paper()
+        && let Ok([r, g, b, a]) = mio_tokens::color(mode, key)
+    {
+        return Hsla::from(Rgba { r, g, b, a });
+    }
+    if glass::paper() {
+        // A token the light theme does not know: a thin veil.
+        return glass::sheet(0.12);
     }
     if let Some(song) = colors.song {
         // Resolve static aliases against the same dynamic overrides as CSS var().
@@ -187,7 +203,7 @@ impl RenderOnce for QueueCount {
                 features: features.clone(),
                 ..Font::default()
             },
-            color: white(),
+            color: crate::skin::glass::lit(),
             background_color: None,
             underline: None,
             strikethrough: None,
@@ -213,7 +229,7 @@ impl RenderOnce for QueueCount {
             .font_weight(FontWeight::NORMAL)
             .text_size(px(12.))
             .line_height(px(18.))
-            .text_color(white())
+            .text_color(crate::skin::glass::lit())
             .text_center()
             .child(label)
     }
@@ -244,7 +260,9 @@ pub fn colored_playback_slider(
     let brand = palette
         .map(|colors| colors.0)
         .unwrap_or_else(|| color(mode, "--td-brand-color"));
-    let thumb = palette.map(|colors| colors.1).unwrap_or_else(white);
+    let thumb = palette
+        .map(|colors| colors.1)
+        .unwrap_or_else(crate::skin::glass::lit);
     let pointer = slider_pointer(state, pressed, Axis::Horizontal, disabled);
     gpui_kit::base::Slider::new(state)
         .disabled(disabled)
@@ -373,7 +391,9 @@ pub fn edge_playback_slider(
     let brand = palette
         .map(|colors| colors.0)
         .unwrap_or_else(|| color(mode, "--td-brand-color"));
-    let thumb = palette.map(|colors| colors.1).unwrap_or_else(white);
+    let thumb = palette
+        .map(|colors| colors.1)
+        .unwrap_or_else(crate::skin::glass::lit);
     // A cover palette leaves the unplayed part bare.
     let rest = palette
         .is_none()

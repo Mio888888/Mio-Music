@@ -44,7 +44,7 @@ pub(super) fn pane(id: &'static str) -> Stateful<Div> {
         .p(px(14.))
         .rounded(px(22.))
         .border_1()
-        .border_color(white().opacity(0.20))
+        .border_color(crate::skin::glass::sheet(0.20))
         .bg(glass::panel_fill(false))
         .shadow(glass::panel_shadow())
 }
@@ -56,8 +56,8 @@ fn well() -> Div {
         .py(px(10.))
         .rounded(px(14.))
         .border_1()
-        .border_color(white().opacity(0.14))
-        .bg(white().opacity(0.06))
+        .border_color(crate::skin::glass::sheet(0.14))
+        .bg(crate::skin::glass::sheet(0.06))
 }
 
 pub(super) fn section_title(text: String) -> Div {
@@ -1168,7 +1168,7 @@ impl Mio {
                     .flex_shrink_0()
                     .my(px(10.))
                     .mr(px(4.))
-                    .bg(white().opacity(0.18)),
+                    .bg(crate::skin::glass::sheet(0.18)),
             );
         for (index, band) in self.eq.gains.bands.iter().enumerate() {
             let disabled = !enabled || !band.kind.has_gain();
@@ -1187,10 +1187,10 @@ impl Mio {
                         .border_1()
                         .border_color(transparent_black())
                         .cursor_pointer()
-                        .hover(|g| g.bg(white().opacity(0.07)))
+                        .hover(|g| g.bg(crate::skin::glass::sheet(0.07)))
                         .when(is_selected, |g| {
-                            g.bg(white().opacity(0.14))
-                                .border_color(white().opacity(0.45))
+                            g.bg(crate::skin::glass::sheet(0.14))
+                                .border_color(crate::skin::glass::sheet(0.45))
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.effects_ui.selected = Some(index);
@@ -1369,7 +1369,7 @@ impl Mio {
                     .w(px(4.))
                     .h_full()
                     .rounded(px(2.))
-                    .bg(white().opacity(0.16))
+                    .bg(crate::skin::glass::sheet(0.16))
                     .child(
                         div()
                             .absolute()
@@ -1377,7 +1377,7 @@ impl Mio {
                             .bottom(relative(0.5))
                             .w(px(22.))
                             .h(px(1.))
-                            .bg(white().opacity(0.45)),
+                            .bg(crate::skin::glass::sheet(0.45)),
                     )
                     .child(
                         div()
@@ -1386,7 +1386,7 @@ impl Mio {
                             .w_full()
                             .h(relative((percentage - 0.5).abs()))
                             .rounded(px(2.))
-                            .bg(white()),
+                            .bg(crate::skin::glass::lit()),
                     )
                     .child(
                         div()
@@ -1396,7 +1396,7 @@ impl Mio {
                             .mb(px(-8.))
                             .size(px(16.))
                             .rounded(px(8.))
-                            .bg(white())
+                            .bg(crate::skin::glass::lit())
                             .shadow(vec![
                                 BoxShadow::new(px(0.), px(2.), black().opacity(0.28))
                                     .blur_radius(px(6.)),
@@ -1430,7 +1430,7 @@ impl Mio {
             .rounded(px(16.))
             .overflow_hidden()
             .border_1()
-            .border_color(white().opacity(0.14))
+            .border_color(crate::skin::glass::sheet(0.14))
             .bg(black().opacity(0.10))
             .child(
                 canvas(
@@ -1482,9 +1482,9 @@ impl Mio {
             .p(px(3.))
             .gap(px(3.))
             .rounded(px(14.))
-            .bg(white().opacity(0.07))
+            .bg(crate::skin::glass::sheet(0.07))
             .border_1()
-            .border_color(white().opacity(0.14))
+            .border_color(crate::skin::glass::sheet(0.14))
             .child(self.pills.effects.slider(11.));
         for pair in SURROUND_MODES.chunks(if stacked { 2 } else { SURROUND_MODES.len() }) {
             let mut row = div().flex().gap(px(3.));
@@ -1560,8 +1560,8 @@ impl Mio {
                 .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .border_1()
-                .border_color(white().opacity(if active { 0.62 } else { 0.20 }))
-                .bg(white().opacity(if active { 0.20 } else { 0.05 }))
+                .border_color(crate::skin::glass::sheet(if active { 0.62 } else { 0.20 }))
+                .bg(crate::skin::glass::sheet(if active { 0.20 } else { 0.05 }))
                 .opacity(if active { 1. } else { 0.45 })
                 .child(text)
         };

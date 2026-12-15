@@ -448,9 +448,9 @@ impl Mio {
                 .gap(px(4.))
                 .p(px(3.))
                 .rounded_full()
-                .bg(white().opacity(0.07))
+                .bg(crate::skin::glass::sheet(0.07))
                 .border_1()
-                .border_color(white().opacity(0.14))
+                .border_color(crate::skin::glass::sheet(0.14))
                 .flex_shrink_0()
                 .relative()
                 .child(self.pills.downloads.slider(999.))
@@ -571,7 +571,7 @@ impl Mio {
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .bg(white().opacity(0.12))
+                            .bg(crate::skin::glass::sheet(0.12))
                             .child(glyph("xiazai").size(px(26.))),
                     )
                     .child(

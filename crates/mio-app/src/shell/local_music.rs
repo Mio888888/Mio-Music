@@ -545,7 +545,7 @@ impl Mio {
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .bg(white().opacity(0.12))
+                        .bg(crate::skin::glass::sheet(0.12))
                         .child(icon("TD-Music").size(px(26.))),
                 )
                 .child(
@@ -709,14 +709,14 @@ impl Mio {
             .min_w_0()
             .border_1()
             .border_color(if active {
-                white().opacity(0.48)
+                crate::skin::glass::sheet(0.48)
             } else {
                 transparent_black()
             })
             .bg(if active {
                 color(colors, "--song-list-item-playing")
             } else if selected {
-                white().opacity(0.12)
+                crate::skin::glass::sheet(0.12)
             } else {
                 transparent_black()
             })
@@ -827,7 +827,7 @@ impl Mio {
                                 .justify_center()
                                 .rounded(px(8.))
                                 .bg(black().opacity(0.45))
-                                .text_color(white())
+                                .text_color(crate::skin::glass::lit())
                                 .opacity(0.)
                                 .group_hover(group.clone(), |play| play.opacity(1.))
                                 .child(glyph("bofang").text_size(px(14.))),

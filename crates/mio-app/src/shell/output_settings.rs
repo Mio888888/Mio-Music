@@ -270,7 +270,7 @@ impl Mio {
                     .py(px(1.))
                     .rounded_full()
                     .text_size(px(12.))
-                    .bg(white().opacity(0.10))
+                    .bg(crate::skin::glass::sheet(0.10))
                     .text_color(secondary)
                     .child(text)
             };
@@ -283,10 +283,10 @@ impl Mio {
                 .py(px(10.))
                 .rounded(px(16.))
                 .border_1()
-                .border_color(white().opacity(if active { 0.55 } else { 0.16 }))
-                .bg(white().opacity(if active { 0.16 } else { 0.06 }))
+                .border_color(crate::skin::glass::sheet(if active { 0.55 } else { 0.16 }))
+                .bg(crate::skin::glass::sheet(if active { 0.16 } else { 0.06 }))
                 .when(!active, |item| {
-                    item.hover(|item| item.bg(white().opacity(0.11)))
+                    item.hover(|item| item.bg(crate::skin::glass::sheet(0.11)))
                 })
                 .cursor_pointer()
                 .on_click(

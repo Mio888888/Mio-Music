@@ -1350,6 +1350,43 @@
       "balanceLeft": "Left {percent}%",
       "balanceRight": "Right {percent}%"
     },
+    "windowBackdrop": {
+      "title": "窗口背景",
+      "kindTitle": "背景样式",
+      "kind": {
+        "living": "动态氛围",
+        "theme": "跟随主题色",
+        "song": "跟随歌曲",
+        "white": "纯白",
+        "black": "纯黑",
+        "acrylic": "亚克力",
+        "custom": "自定义图片 / 视频"
+      },
+      "kindDesc": {
+        "living": "渐变底色上缓慢漂移的云与波浪（默认）",
+        "theme": "主题色渐变；开启封面动态取色时，随当前歌曲封面变色",
+        "song": "用当前歌曲封面铺满窗口，保持比例，多出的部分裁切",
+        "white": "纯白背景，界面文字自动换成深色",
+        "black": "纯黑背景",
+        "acrylic": "透出并模糊桌面，需要系统支持（Windows / macOS）",
+        "custom": "你自己的图片或视频，可添加多个轮换"
+      },
+      "media": "图片 / 视频",
+      "mediaDesc": "PNG、JPG、WebP、GIF（显示首帧）、BMP，以及 H.264 编码的 MP4 / MOV 视频",
+      "add": "添加文件",
+      "clear": "清空",
+      "remove": "移除",
+      "empty": "还没有添加文件，暂时显示默认背景",
+      "interval": "轮换间隔",
+      "intervalDesc": "多个文件依次淡入淡出；视频会播放完再切换下一个",
+      "dim": "遮罩浓度",
+      "dimDesc": "压暗背景，让文字更清晰（{value}%）",
+      "tint": "着色浓度",
+      "tintDesc": "给模糊的桌面叠一层深色，让文字更清晰（{value}%）",
+      "seconds": "{n} 秒",
+      "minutes": "{n} 分钟",
+      "hours": "{n} 小时"
+    },
     "backgroundRender": {
       "title": "全屏播放 - 背景效果",
       "presetMode": "预设模式",

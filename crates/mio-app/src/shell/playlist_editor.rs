@@ -239,7 +239,7 @@ impl Render for PlaylistEditor {
             .active(primary.opacity(0.06));
         let save_style = ButtonCustomVariant::new(cx)
             .color(brand)
-            .foreground(white())
+            .foreground(crate::skin::glass::lit())
             .hover(color(self.colors, "--td-brand-color-hover"))
             .active(color(self.colors, "--td-brand-color-active"));
         let name_focused = self.name.read(cx).focus_handle(cx).is_focused(window);

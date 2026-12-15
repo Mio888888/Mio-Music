@@ -25,6 +25,9 @@ mio-music-sdk = { path = "../mio-music-sdk" }
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# Video backgrounds: H.264 in MP4/MOV, decoded by OpenH264 built from its source.
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
+mp4 = "0.14"
 rodio = { version = "=0.21.1", default-features = false, features = ["playback", "symphonia-all"] }
 tokio = { version = "1", features = ["rt", "sync", "time", "fs", "macros", "io-util"] }
 # Tag writing for downloaded files; same version as the original app.
