@@ -202,7 +202,10 @@ impl Mio {
         .detach();
     }
 
-    pub(super) fn backdrop_group(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn backdrop_group(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> impl Styled + IntoElement + use<> {
         let mode = self.ui_colors();
         let t = |key: &str| self.t(&format!("settings.windowBackdrop.{key}"));
         let backdrop = &self.window_backdrop;
