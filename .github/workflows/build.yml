@@ -230,6 +230,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Install native dependencies
+        # Homebrew builds nothing for Intel any more: upgrading the runner's installed dav1d would
+        # compile it and Python from source, and `brew link` then fails.
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: brew install dav1d pkgconf
 
       # `dav1d-sys` records the Cellar path of the dav1d it found. Keying the cache on that

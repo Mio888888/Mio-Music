@@ -28,6 +28,10 @@ jobs:
       # `dav1d-sys` (AVIF/MP4 decoding in gpui) links the system dav1d through pkg-config.
       - name: macOS native dependencies
         if: runner.os == 'macOS'
+        # Homebrew builds nothing for Intel any more: upgrading the runner's installed dav1d would
+        # compile it and Python from source, and `brew link` then fails.
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: brew install dav1d pkgconf
       # `dav1d-sys` records the Cellar path of the dav1d it found; see build.yml.
       - name: Read dav1d version
