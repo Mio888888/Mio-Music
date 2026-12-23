@@ -1112,11 +1112,22 @@ impl AppCore {
         Ok(())
     }
 
+    /// Previous/Next pressed by the user. List mode has no song after the last one, which
+    /// ends playback there, but a pressed Next must do something: it wraps like Previous.
     pub fn step(&mut self, forward: bool) -> Result<(), String> {
-        if let Some(index) = self.player.next_index(forward) {
-            self.play_index(index)
-        } else {
-            Ok(())
+        let wrapped = (forward && self.player.current.is_some() && !self.player.queue.is_empty())
+            .then_some(0);
+        match self.player.next_index(forward).or(wrapped) {
+            Some(index) => self.play_index(index),
+            None => Ok(()),
+        }
+    }
+
+    /// The song ended by itself: list mode stops after the last one.
+    fn advance(&mut self) -> Result<(), String> {
+        match self.player.next_index(true) {
+            Some(index) => self.play_index(index),
+            None => Ok(()),
         }
     }
 
@@ -1590,7 +1601,7 @@ impl AppCore {
             .unwrap_or_default();
         for event in events {
             if self.player.apply(event) && allow_playback {
-                self.step(true)?;
+                self.advance()?;
             }
         }
         self.prepare_next();

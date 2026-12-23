@@ -531,6 +531,9 @@ class MioTvInputNavigation extends StatefulWidget {
 
 class _MioTvInputNavigationState extends State<MioTvInputNavigation> {
   final _gate = FocusNode(debugLabel: 'Input gate');
+
+  /// Whether this state set the field's key handler; dispose cannot look it up.
+  bool _attached = false;
   bool get _tv => widget.enabled && MioDeviceScope.isTv(context);
 
   @override
@@ -549,6 +552,7 @@ class _MioTvInputNavigationState extends State<MioTvInputNavigation> {
     // The field itself is only reached through its gate; other devices keep
     // their focus node exactly as the caller made it.
     if (!_tv) return;
+    _attached = true;
     widget.focusNode.skipTraversal = true;
     widget.focusNode.onKeyEvent = _fieldKey;
   }
@@ -567,7 +571,7 @@ class _MioTvInputNavigationState extends State<MioTvInputNavigation> {
 
   @override
   void dispose() {
-    if (_tv) widget.focusNode.onKeyEvent = null;
+    if (_attached) widget.focusNode.onKeyEvent = null;
     _gate.removeListener(_changed);
     _gate.dispose();
     super.dispose();

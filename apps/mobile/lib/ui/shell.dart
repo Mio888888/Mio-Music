@@ -2046,7 +2046,8 @@ class _MioShellState extends State<MioShell> {
         Align(
           alignment: Alignment.bottomCenter,
           child: Padding(
-            padding: EdgeInsets.only(bottom: bottomMargin),
+            // The bar adds the safe area to its margin; this target must too.
+            padding: EdgeInsets.only(bottom: 10 + bottomInset),
             child: SizedBox(
               width: barWidth,
               height: height,
