@@ -50,11 +50,8 @@ unsafe fn tint_background(native_window: cocoa::base::id) {
         ));
     }
 }
-/// Windows: the window's corners are the app's to draw (see [`corner`]), so the system's own
-/// rounding and its 1px border are switched off. Windows 11 would otherwise clip and outline
-/// the frameless window at its own, smaller radius on top of the app's, and with the rounding
-/// off it still outlines the window's square bounds, which shows as a square edge around the
-/// app's rounded corners. Windows 10 has neither setting; the calls fail there and that is
+/// Windows: the window is square (see [`corner`]), so the system's own rounding and its 1px
+/// border are switched off. Windows 10 has neither setting; the calls fail there and that is
 /// fine.
 #[cfg(target_os = "windows")]
 pub fn configure(window: &mut gpui_kit::Window) -> Result<(), String> {
@@ -92,17 +89,22 @@ pub fn configure(_: &mut gpui_kit::Window) -> Result<(), String> {
 }
 
 /// The radius the main window's corners are drawn with. On macOS the system clips the window
-/// to its own corners and the app's content follows them; on Windows and Linux the window is
-/// frameless and transparent, so the app draws the same corners itself, and the surfaces that
-/// reach them (atmosphere, rail, full player) all take this value.
+/// to its own corners and the app's content follows them; on Linux the window is frameless and
+/// transparent, so the app draws the same corners itself, and the surfaces that reach them
+/// (atmosphere, rail, full player) all take this value. Windows has square corners: GPUI's
+/// window keeps the system's sizing frame there, and the system tints the window's whole
+/// rectangle, which shows as a square edge around anything rounder.
 pub const WINDOW_CORNER: f32 = 20.;
 
 static CORNER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The corner radius to paint with right now: [`WINDOW_CORNER`], or none where the window
-/// fills the screen and a transparent notch would show the desktop through it. macOS keeps its
-/// corners when zoomed, and loses them in full screen.
+/// fills the screen and a transparent notch would show the desktop through it, and on Windows.
+/// macOS keeps its corners when zoomed, and loses them in full screen.
 pub fn corner() -> f32 {
+    if cfg!(target_os = "windows") {
+        return 0.;
+    }
     match CORNER.load(std::sync::atomic::Ordering::Relaxed) {
         0 => WINDOW_CORNER,
         _ => 0.,
@@ -132,8 +134,8 @@ pub fn sync_corner(window: &gpui_kit::Window) {
 static BLURRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Blurs the desktop behind the window (the acrylic background) or gives the plain transparent
-/// window back. On Windows the blur fills the window's rectangle, so the window is drawn with
-/// square corners while it is on (see [`sync_corner`]); macOS clips it to its own corners.
+/// window back. Off macOS, which clips it to its own corners, the blur fills the window's
+/// rectangle, so the window is drawn with square corners while it is on (see [`sync_corner`]).
 pub fn set_blurred(window: &mut gpui_kit::Window, blurred: bool) {
     BLURRED.store(blurred, std::sync::atomic::Ordering::Relaxed);
     window.set_background_appearance(if blurred {
