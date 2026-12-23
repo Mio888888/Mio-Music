@@ -295,6 +295,10 @@ pub(crate) fn call(
             activate_playback_plugin(text(&args, "id")?)?;
             plugins()
         }
+        "plugins.auto" => {
+            set_auto_source(flag(&args, "enabled")?)?;
+            plugins()
+        }
         "plugins.enable" => {
             set_list_plugin_enabled(text(&args, "id")?, flag(&args, "enabled")?)?;
             plugins()
@@ -606,7 +610,7 @@ fn plugins() -> Result<Value, String> {
             })
         })
         .collect::<Vec<_>>();
-    Ok(json!({ "plugins": rows }))
+    Ok(json!({ "plugins": rows, "auto": auto_source_enabled() }))
 }
 
 fn filter_name(kind: EqFilter) -> &'static str {

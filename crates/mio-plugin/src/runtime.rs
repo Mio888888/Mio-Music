@@ -209,6 +209,26 @@ impl Plugin {
             logs,
         })
     }
+    /// A plugin described by what [`Self::load`] once read from its script, without running it.
+    pub fn installed(
+        code: String,
+        name: String,
+        version: String,
+        author: String,
+        description: String,
+        sources: Vec<PluginSource>,
+    ) -> Self {
+        Self {
+            code: crate::converter::refresh_lx_conversion(code).into(),
+            name,
+            version,
+            author,
+            description,
+            sources,
+            update_alert: None,
+            logs: Default::default(),
+        }
+    }
     /// A client without a script: stands in for the playback plugin when music-list plugins
     /// provide playback themselves. It declares no source and resolves nothing.
     pub fn placeholder() -> Self {

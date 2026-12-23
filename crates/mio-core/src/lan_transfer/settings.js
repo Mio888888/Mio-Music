@@ -340,7 +340,7 @@
   }
 
   async function plugins() {
-    const {plugins: rows} = await call('plugins.list');
+    const {plugins: rows, auto} = await call('plugins.list');
     const ids = new Set(rows.map(p => p.kind + ':' + p.id));
     if (knownPlugins) for (const key of ids) if (!knownPlugins.has(key)) { freshPlugins.add(key); openPlugins.add(key); }
     for (const key of [...openPlugins]) if (!ids.has(key)) { openPlugins.delete(key); freshPlugins.delete(key); }
@@ -352,6 +352,8 @@
     ];
     return [
       installCard(),
+      playback.length > 0 && h('div', {class: 'card'},
+        row(tr('Automatic mode', '自动模式'), tr('When the plugin in use fails or returns only a short clip, try the other installed plugins in turn.', '当前插件解析失败或只返回试听片段时，依次尝试其他已安装的插件。'), toggle(auto, enabled => save('plugins.auto', {enabled}), tr('Automatic mode', '自动模式')))),
       group(tr('Playback plugins', '播放插件'), playback, tr('No playback plugin installed yet.', '还没有安装播放插件。')),
       group(tr('Source plugins', '音源插件'), sources, tr('No source plugin installed yet.', '还没有安装音源插件。')),
     ];

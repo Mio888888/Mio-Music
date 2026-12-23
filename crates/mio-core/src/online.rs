@@ -1,5 +1,7 @@
 //! Source-aware online metadata and playback plugin; Subsonic IDs never enter this path.
+pub mod auto_source;
 mod backup_restore;
+pub(crate) mod trial;
 use crate::song::Song;
 use crate::storage::Storage;
 pub use backup_restore::{BackupPluginSnapshot, PreparedBackupPlugins};
@@ -24,6 +26,11 @@ pub struct Online {
     search_gate: Mutex<()>,
     /// Paging state of the current "all sources" query; guarded by `search_gate`.
     aggregate: Mutex<Option<AggregateSearch>>,
+}
+/// A playback address and whether it is at the quality asked for.
+pub struct Resolved {
+    pub url: String,
+    pub exact: bool,
 }
 #[derive(Clone, Copy)]
 pub enum OnlinePageKind {
@@ -570,6 +577,9 @@ fn same_script(a: &str, b: &str) -> bool {
 struct PluginRegistry {
     plugins: Vec<InstalledPlugin>,
     active: Option<String>,
+    /// Ask the other plugins when the active one fails ([`auto_source`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    auto: bool,
 }
 impl PluginRegistry {
     fn read(store: &Storage) -> Result<Self, String> {
@@ -605,6 +615,7 @@ impl PluginRegistry {
                 let registry = Self {
                     active: Some(plugin.id.clone()),
                     plugins: vec![plugin],
+                    auto: false,
                 };
                 registry.save(store)?;
                 Ok(registry)
@@ -642,7 +653,9 @@ impl PluginRegistry {
         }
         store
             .save(PLUGIN_REGISTRY, self)
-            .map_err(|_| "无法保存插件列表，原状态已保留".into())
+            .map_err(|_| "无法保存插件列表，原状态已保留")?;
+        auto_source::sync(self);
+        Ok(())
     }
     fn capture_logs(&mut self, existing: Option<&Arc<Online>>) {
         if let Some(client) = existing {
@@ -662,6 +675,8 @@ pub enum PlaybackChange {
     Install(String),
     Activate(String),
     Remove(String),
+    /// Turns [`auto_source`] on or off; the active plugin stays.
+    Auto(bool),
 }
 
 pub struct PreparedPlaybackChange {
@@ -729,6 +744,10 @@ impl Online {
                 registry.active = Some(id.clone());
                 Arc::get_mut(&mut online).ok_or("插件状态不可用")?.id = id;
                 online
+            }
+            PlaybackChange::Auto(auto) => {
+                registry.auto = auto;
+                Self::refreshed(store, existing)?
             }
             change => {
                 match change {
@@ -845,9 +864,11 @@ impl Online {
     pub fn restore(store: &Storage) -> Result<Option<Arc<Self>>, String> {
         let _gate = PLUGIN_GATE.lock().map_err(|_| "插件列表不可用")?;
         let registry = PluginRegistry::read(store)?;
+        auto_source::sync(&registry);
         let Some(id) = registry.active else {
-            // No playback plugin: music-list plugins may provide playback themselves.
-            if crate::list_plugins::play_sources().is_empty() {
+            // No playback plugin: music-list plugins may provide playback themselves, and in
+            // automatic mode any installed one does.
+            if !Self::plays_without_active() {
                 return Ok(None);
             }
             return Self::virtual_client(store.clone(), None).map(Some);
@@ -860,6 +881,18 @@ impl Online {
         let mut client = Self::from_code(store.clone(), plugin.code, None)?;
         Arc::get_mut(&mut client).unwrap().id = id;
         Ok(Some(client))
+    }
+    /// Whether songs can play with no playback plugin in use.
+    pub fn plays_without_active() -> bool {
+        !crate::list_plugins::play_sources().is_empty()
+            || auto_source::candidates().is_some_and(|all| !all.is_empty())
+    }
+    /// Turns automatic mode ([`auto_source`]) on or off.
+    pub fn set_auto_source(store: &Storage, auto: bool) -> Result<(), String> {
+        let _gate = PLUGIN_GATE.lock().map_err(|_| "插件列表不可用")?;
+        let mut registry = PluginRegistry::read(store)?;
+        registry.auto = auto;
+        registry.save(store)
     }
     pub fn activate(
         store: Storage,
@@ -1155,10 +1188,12 @@ impl Online {
         String::from_utf8(code).map_err(|_| "插件不是有效 UTF-8".into())
     }
     /// The sources the enabled list plugins register, in plugin-management order, that can
-    /// play: through the list plugin itself or the active playback plugin. Names come from the
+    /// play: through the list plugin itself or the active playback plugin, and in automatic mode
+    /// any installed one (the qualities are then those of all of them). Names come from the
     /// list plugin; built-in SDK adapters alone do not make a source available.
     pub fn sources(&self) -> Vec<PluginSource> {
         let provided = crate::list_plugins::play_sources();
+        let candidates = auto_source::candidates();
         let mut out: Vec<PluginSource> = Vec::new();
         for (id, name, origin) in mio_music_sdk::providers() {
             if !matches!(origin, mio_music_sdk::Origin::Plugin(_))
@@ -1167,14 +1202,29 @@ impl Online {
             {
                 continue;
             }
-            let playable = provided
+            let mut playable = provided
                 .iter()
                 .chain(&self.plugin.sources)
-                .find(|s| s.id == id);
-            if let Some(source) = playable {
+                .chain(
+                    candidates
+                        .iter()
+                        .flat_map(|all| all.iter())
+                        .flat_map(|c| &c.plugin.sources),
+                )
+                .filter(|s| s.id == id);
+            if let Some(source) = playable.next() {
+                let mut qualities = source.qualities.clone();
+                if candidates.is_some() {
+                    for quality in playable.flat_map(|s| &s.qualities) {
+                        if !qualities.contains(quality) {
+                            qualities.push(quality.clone());
+                        }
+                    }
+                }
                 out.push(PluginSource {
+                    id,
                     name,
-                    ..source.clone()
+                    qualities,
                 });
             }
         }
@@ -1557,15 +1607,7 @@ impl Online {
                 return Err("无效在线歌曲来源".into());
             }
             let id = song_id(&item.source, &raw);
-            let duration = item
-                .interval
-                .split(':')
-                .try_fold(0u64, |a, b| {
-                    b.parse::<u64>()
-                        .ok()
-                        .and_then(|b| a.checked_mul(60)?.checked_add(b))
-                })
-                .unwrap_or(0);
+            let duration = duration_seconds(&item.interval);
             songs.push(Song {
                 id: id.clone(),
                 title: item.name.clone(),
@@ -1747,7 +1789,7 @@ impl Online {
         })
     }
     pub fn resolve(&self, id: &str, cancelled: Arc<AtomicBool>) -> Result<String, String> {
-        self.resolve_quality(id, None, cancelled)
+        self.resolve_playback(id, cancelled).map(|r| r.url)
     }
     /// Metadata used by song rows without serializing on every render.
     pub fn item(&self, id: &str) -> Option<MusicItem> {
@@ -1872,9 +1914,13 @@ impl Online {
     pub fn listed_size(&self, id: &str) -> Option<u64> {
         let item = self.songs.lock().ok()?.get(id).cloned()?;
         let quality = self.playback_quality(&item)?;
+        Self::size_at(&item, &quality)
+    }
+    fn size_at(item: &MusicItem, quality: &str) -> Option<u64> {
         let text = item
-            .types_map?
-            .get(&quality)?
+            .types_map
+            .as_ref()?
+            .get(quality)?
             .size
             .trim()
             .to_ascii_uppercase();
@@ -1889,13 +1935,12 @@ impl Online {
         let bytes = number.parse::<f64>().ok()? * scale;
         (bytes.is_finite() && bytes > 0.0).then_some(bytes as u64)
     }
-    /// Playback address of a song at `quality`; `None` keeps playback's default (128k if offered).
-    pub fn resolve_quality(
+    /// Playback address of a song at the quality playback uses.
+    pub fn resolve_playback(
         &self,
         id: &str,
-        quality: Option<&str>,
         cancelled: Arc<AtomicBool>,
-    ) -> Result<String, String> {
+    ) -> Result<Resolved, String> {
         let song = self
             .songs
             .lock()
@@ -1906,17 +1951,7 @@ impl Online {
         if !id.starts_with(&format!("mio-online:{}:", song.source)) {
             return Err("歌曲来源不匹配".into());
         }
-        self.resolve_item(&song, quality, cancelled)
-    }
-    /// Playback address for a song given as its MusicItem, independent of the metadata cache
-    /// (downloads restored from disk carry their own copy).
-    pub fn resolve_item(
-        &self,
-        item: &MusicItem,
-        quality: Option<&str>,
-        cancelled: Arc<AtomicBool>,
-    ) -> Result<String, String> {
-        self.resolve_for(item, quality, cancelled, false)
+        self.resolve_for(&song, None, cancelled, false)
     }
     /// Download address of a song: from the list plugin when it provides downloads for the
     /// source, otherwise the same as the playback address.
@@ -1927,6 +1962,7 @@ impl Online {
         cancelled: Arc<AtomicBool>,
     ) -> Result<String, String> {
         self.resolve_for(item, quality, cancelled, true)
+            .map(|r| r.url)
     }
     fn resolve_for(
         &self,
@@ -1934,7 +1970,7 @@ impl Online {
         quality: Option<&str>,
         cancelled: Arc<AtomicBool>,
         download: bool,
-    ) -> Result<String, String> {
+    ) -> Result<Resolved, String> {
         if !mio_music_sdk::is_implemented(&item.source) {
             return Err("歌曲来源不匹配".into());
         }
@@ -1960,7 +1996,7 @@ impl Online {
         };
         let song = serde_json::to_value(item).map_err(|_| "无效歌曲信息")?;
         // A list plugin that provides this source's playback / download answers instead of
-        // the playback plugin, which is then not asked at all.
+        // the playback plugin, which is then not asked at all (except in automatic mode).
         let owner = mio_music_sdk::provider_with(&item.source, |c| c.play)
             .filter(|p| matches!(p.origin(), mio_music_sdk::Origin::Plugin(_)));
         let download_owner = if download {
@@ -1969,14 +2005,138 @@ impl Online {
         } else {
             None
         };
+        let candidates = auto_source::candidates();
+        let mut owner_error = None;
         if let Some(provider) = download_owner.or(owner) {
             if cancelled.load(Ordering::Relaxed) {
                 return Err("解析已取消".into());
             }
-            return provider.music_url(&song, quality, download);
+            let mut answer = provider.music_url(&song, quality, download);
+            // Judged only where another plugin could do better.
+            if candidates.as_ref().is_some_and(|all| {
+                all.iter()
+                    .any(|c| c.plugin.sources.iter().any(|s| s.id == item.source))
+            }) {
+                answer = answer.and_then(|url| {
+                    let duration = duration_seconds(&item.interval);
+                    let listed = Self::size_at(item, quality);
+                    trial::check_address(&url, duration, listed, &cancelled).map(|()| url)
+                });
+            }
+            match answer {
+                Err(error) if candidates.is_some() => owner_error = Some(error),
+                answer => return answer.map(|url| Resolved { url, exact: true }),
+            }
         }
-        self.plugin.resolve(&item.source, &song, quality, cancelled)
+        let Some(candidates) = candidates else {
+            return self
+                .plugin
+                .resolve(&item.source, &song, quality, cancelled)
+                .map(|url| Resolved { url, exact: true });
+        };
+        self.resolve_auto(
+            item,
+            &song,
+            quality,
+            &candidates,
+            cancelled,
+            download,
+            owner_error,
+        )
     }
+    /// Asks the plugin in use, then the other installed ones, until one gives the whole song.
+    /// Those that declare the quality come first; for playback the rest then follow with the
+    /// nearest quality they have.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_auto(
+        &self,
+        item: &MusicItem,
+        song: &serde_json::Value,
+        quality: &str,
+        candidates: &[auto_source::Candidate],
+        cancelled: Arc<AtomicBool>,
+        download: bool,
+        mut first_error: Option<String>,
+    ) -> Result<Resolved, String> {
+        let duration = duration_seconds(&item.interval);
+        let mut attempts: Vec<(&str, &Arc<Plugin>, String)> =
+            std::iter::once((self.id.as_str(), &self.plugin))
+                .chain(
+                    candidates
+                        .iter()
+                        .filter(|c| c.id != self.id)
+                        .map(|c| (c.id.as_str(), &c.plugin)),
+                )
+                .filter_map(|(id, plugin)| {
+                    let declared = &plugin
+                        .sources
+                        .iter()
+                        .find(|s| s.id == item.source)?
+                        .qualities;
+                    if download && !declared.iter().any(|q| q == quality) {
+                        return None;
+                    }
+                    let served = crate::quality::best_available(declared, quality)?;
+                    Some((id, plugin, served))
+                })
+                .collect();
+        // Stable: otherwise the plugin in use, then list order.
+        attempts.sort_by_cached_key(|(id, _, served)| {
+            (served != quality, auto_source::slow(id, &item.source))
+        });
+        let started = std::time::Instant::now();
+        for (id, plugin, served) in attempts {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err("解析已取消".into());
+            }
+            if first_error.is_some() && started.elapsed() >= auto_source::BUDGET {
+                break;
+            }
+            let began = std::time::Instant::now();
+            let answer = plugin
+                .resolve(&item.source, song, &served, cancelled.clone())
+                .and_then(|url| {
+                    let listed = Self::size_at(item, &served);
+                    trial::check_address(&url, duration, listed, &cancelled).map(|()| url)
+                });
+            if cancelled.load(Ordering::Relaxed) {
+                return Err("解析已取消".into());
+            }
+            auto_source::record(id, &item.source, answer.is_ok(), began.elapsed());
+            match answer {
+                Ok(url) => {
+                    if id != self.id {
+                        let note = format!(
+                            "[info] 自动模式：《{}》由插件 {} 提供（{served}）",
+                            item.name, plugin.name
+                        );
+                        plugin.note(note.clone());
+                        self.plugin.note(note);
+                    }
+                    return Ok(Resolved {
+                        url,
+                        exact: served == quality,
+                    });
+                }
+                Err(error) => {
+                    plugin.note(format!("[warn] 自动模式：《{}》不可用：{error}", item.name));
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        Err(first_error.unwrap_or_else(|| "当前插件不支持这首歌曲".into()))
+    }
+}
+/// Seconds of a "mm:ss" / "hh:mm:ss" length, 0 when it is not one.
+fn duration_seconds(interval: &str) -> u64 {
+    interval
+        .split(':')
+        .try_fold(0u64, |a, b| {
+            b.parse::<u64>()
+                .ok()
+                .and_then(|b| a.checked_mul(60)?.checked_add(b))
+        })
+        .unwrap_or(0)
 }
 pub fn is_online(song: &Song) -> bool {
     song.id.starts_with("mio-online:")

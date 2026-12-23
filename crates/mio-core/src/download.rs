@@ -1510,6 +1510,11 @@ fn run(
 
     // Ask for the rest of an earlier partial file; the server's answer decides whether it can
     // be used. A 200 means the range was ignored and the file starts over.
+    if crate::online::auto_source::enabled() {
+        // This address may come from another plugin than the partial file did, and so be another
+        // file: joining the two would corrupt the song.
+        remove_partial(&shared.dir(), id);
+    }
     let mut partial = find_partial(&shared.dir(), id);
     let (mut response, resume_total) = loop {
         let offset = partial.as_ref().map_or(0, |(_, size)| *size);

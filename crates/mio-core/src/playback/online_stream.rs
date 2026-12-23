@@ -66,11 +66,15 @@ pub(super) async fn transfer(
     let source = load.source.clone();
     let id = load.id.clone();
     // A song played before is served from the cache: no plugin call and no download.
-    let cache_key = source.cache_key(&id);
+    let mut cache_key = source.cache_key(&id);
     let listed = source.listed_size(&id);
     if let Some(path) = cache_key.as_deref().and_then(crate::audio_cache::lookup) {
         let size = std::fs::metadata(&path).map_or(0, |meta| meta.len());
-        if crate::audio_cache::plausible(size, load.duration, listed) {
+        // Automatic mode has other plugins to ask, so it also drops the longer trial clips.
+        let clip = !crate::audio_cache::plausible(size, load.duration, listed)
+            || crate::online::auto_source::enabled()
+                && crate::online::trial::is_clip_file(&path, load.duration, listed);
+        if !clip {
             if let Some(track) = serve_cached(&load, &tx, &path, next).await {
                 return Ok(track);
             }
@@ -90,13 +94,17 @@ pub(super) async fn transfer(
             load.id.split(':').nth(1).unwrap_or("unknown")
         );
     }
-    let url = tokio::task::spawn_blocking(move || {
+    let resolved = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        source.resolve(&id, cancelled)
+        source.resolve_playback(&id, cancelled)
     })
     .await
     .map_err(|_| "插件解析任务失败")??;
-    let url = mio_plugin::runtime_url(&url)?;
+    if !resolved.exact {
+        // Another plugin stood in with another quality: not what the cache key promises.
+        cache_key = None;
+    }
+    let url = mio_plugin::runtime_url(&resolved.url)?;
     if load.id.starts_with("mio-online:tx:")
         && std::env::var_os("MIO_GPUI_PLAYBACK_TRACE").is_some()
     {

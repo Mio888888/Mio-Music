@@ -285,6 +285,12 @@ impl Mio {
                 p.logs
                     .iter()
                     .map(|(time, text)| (at_time(*time), text.clone()))
+                    // Written while standing in for the plugin in use.
+                    .chain(
+                        crate::online::auto_source::logs(id)
+                            .into_iter()
+                            .map(|line| (at_time(line.at_ms), line.text)),
+                    )
                     .collect()
             })
             .unwrap_or_default()
@@ -473,6 +479,7 @@ impl Mio {
                         if selected_active {
                             this.online = None;
                             this.active_plugin_changed(cx);
+                            this.sync_virtual_online(cx);
                         }
                         window.push_notification(
                             Notification::success(
@@ -702,13 +709,34 @@ impl Mio {
         });
     }
 
+    fn set_auto_source(&mut self, auto: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        if self.online_busy {
+            return;
+        }
+        match crate::online::Online::set_auto_source(&store, auto) {
+            Ok(()) => {
+                // The sources and qualities on offer are now those of all plugins, or no longer.
+                if self.online.as_ref().is_some_and(|o| !o.is_virtual()) {
+                    self.active_plugin_changed(cx);
+                } else {
+                    self.sync_virtual_online(cx);
+                }
+            }
+            Err(error) => window.push_notification(Notification::error(error), cx),
+        }
+        cx.notify();
+    }
+
     /// Keeps the playback client in step with the list plugins: with no playback plugin active,
-    /// a plugin that provides playback itself needs a (script-less) client; without one it goes.
+    /// a plugin that provides playback itself (or automatic mode) needs a (script-less) client; without one it goes.
     fn sync_virtual_online(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
         };
-        let provides = !crate::list_plugins::play_sources().is_empty();
+        let provides = crate::online::Online::plays_without_active();
         match (&self.online, provides) {
             (None, true) => {
                 if let Ok(client) = crate::online::Online::virtual_client(store, None) {
@@ -1339,7 +1367,45 @@ impl Mio {
                     ),
                 );
             }
-            group = group.child(card_grid(cards, columns));
+            let (title, description) = if self.english {
+                (
+                    "Automatic mode",
+                    "When the plugin in use fails or returns only a short clip, try the other installed plugins in turn.",
+                )
+            } else {
+                (
+                    "自动模式",
+                    "当前插件解析失败或只返回试听片段时，依次尝试其他已安装的插件。",
+                )
+            };
+            let auto = div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(4.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_size(px(14.)).child(title))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(secondary)
+                                .child(description),
+                        ),
+                )
+                .child(
+                    gpui_kit::component::switch::Switch::new("plugin-auto-source")
+                        .color(glass::switch_on())
+                        .accessibility_label(title)
+                        .checked(crate::online::auto_source::enabled())
+                        .disabled(busy)
+                        .on_change(cx.listener(|this, checked, window, cx| {
+                            this.set_auto_source(*checked, window, cx)
+                        })),
+                );
+            group = group.child(auto).child(card_grid(cards, columns));
         } else {
             group = group.child(state_block(
                 "plugin-empty",

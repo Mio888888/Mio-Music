@@ -40,6 +40,9 @@ class _PluginsViewState extends State<PluginsView> with WidgetsBindingObserver {
   final _urlFocus = FocusNode();
   final _scroll = ScrollController();
   List<api.PluginInfo> _items = [];
+  bool _auto = false;
+  bool get _hasPlayback =>
+      _items.any((item) => item.kind == api.PluginKind.playback);
   api.PluginInfo? _editing;
   RawDialogRoute<_PluginInstallRequest>? _installRoute;
   RawDialogRoute<Map<String, Object?>>? _configRoute;
@@ -121,7 +124,12 @@ class _PluginsViewState extends State<PluginsView> with WidgetsBindingObserver {
     });
     try {
       final items = await api.installedPlugins();
-      if (_live && epoch == _epoch) setState(() => _items = items);
+      if (_live && epoch == _epoch) {
+        setState(() {
+          _items = items;
+          _auto = api.autoSourceEnabled();
+        });
+      }
     } catch (_) {
       if (_live && epoch == _epoch) {
         setState(() => _error = p.text('settings.plugin.loadError'));
@@ -227,6 +235,39 @@ class _PluginsViewState extends State<PluginsView> with WidgetsBindingObserver {
         ),
         closeForm: true,
       ),
+    ),
+  );
+
+  Widget _autoSource() => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(p.english ? 'Automatic mode' : '自动模式'),
+              const SizedBox(height: 4),
+              Text(
+                p.english
+                    ? 'When the plugin in use fails or returns only a short clip, try the other installed plugins in turn.'
+                    : '当前插件解析失败或只返回试听片段时，依次尝试其他已安装的插件。',
+                style: TextStyle(color: p.secondary, fontSize: 13),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 12),
+        MioSettingsSwitch(
+          palette: p,
+          label: p.english ? 'Automatic mode' : '自动模式',
+          value: _auto,
+          onPressed: _live && !_busy && !_loading
+              ? () =>
+                    unawaited(_change(() => api.setAutoSource(enabled: !_auto)))
+              : null,
+        ),
+      ],
     ),
   );
 
@@ -757,6 +798,7 @@ class _PluginsViewState extends State<PluginsView> with WidgetsBindingObserver {
                 style: TextStyle(color: p.secondary),
               ),
             ),
+          if (playback && items.isNotEmpty) _autoSource(),
           for (final item in items) _compactCard(item),
         ],
       ),
@@ -861,6 +903,7 @@ class _PluginsViewState extends State<PluginsView> with WidgetsBindingObserver {
                 padding: const EdgeInsets.all(16),
                 child: Text(p.text('settings.plugin.noPlugins')),
               ),
+            if (_hasPlayback) _autoSource(),
             for (final item in _items) _pluginCard(item),
             if (_editing case final item?) _configuration(item),
           ],

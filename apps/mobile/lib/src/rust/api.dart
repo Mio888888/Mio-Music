@@ -131,6 +131,12 @@ Future<void> installPluginCode({
 Future<void> activatePlaybackPlugin({required String id}) =>
     RustLib.instance.api.crateApiActivatePlaybackPlugin(id: id);
 
+/// Whether other installed playback plugins are asked when the one in use fails.
+bool autoSourceEnabled() => RustLib.instance.api.crateApiAutoSourceEnabled();
+
+Future<void> setAutoSource({required bool enabled}) =>
+    RustLib.instance.api.crateApiSetAutoSource(enabled: enabled);
+
 Future<void> setListPluginEnabled({
   required String id,
   required bool enabled,

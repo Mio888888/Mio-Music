@@ -103,13 +103,22 @@ pub(crate) fn logs(plugin: String) -> Result<Vec<String>, String> {
             .map(|line| line.text)
             .collect());
     }
+    let live = mio_core::online::auto_source::logs(&plugin)
+        .into_iter()
+        .map(|line| line.text);
     Online::installed_current(&store)
         .map_err(|_| "storage_unavailable: cannot read plugin logs".into())
         .map(|items| {
             items
                 .into_iter()
                 .find(|item| item.id == plugin)
-                .map(|item| item.logs.into_iter().map(|(_, text)| text).collect())
+                .map(|item| {
+                    item.logs
+                        .into_iter()
+                        .map(|(_, text)| text)
+                        .chain(live)
+                        .collect()
+                })
                 .unwrap_or_default()
         })
 }
@@ -258,6 +267,15 @@ pub(crate) fn activate(plugin: String) -> Result<(), String> {
             store,
             existing,
             PlaybackChange::Activate(plugin),
+        )?))
+    })
+}
+pub(crate) fn auto_source(enabled: bool) -> Result<(), String> {
+    mutate(None, |store, existing| {
+        Ok(Prepared::Playback(Online::prepare_change(
+            store,
+            existing,
+            PlaybackChange::Auto(enabled),
         )?))
     })
 }

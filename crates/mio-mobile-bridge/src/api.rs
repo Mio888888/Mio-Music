@@ -858,6 +858,14 @@ pub fn install_plugin_code(code: String, expected_revision: u64) -> Result<(), S
 pub fn activate_playback_plugin(id: String) -> Result<(), String> {
     crate::plugins::activate(id)
 }
+/// Whether other installed playback plugins are asked when the one in use fails.
+#[frb(sync)]
+pub fn auto_source_enabled() -> bool {
+    mio_core::online::auto_source::enabled()
+}
+pub fn set_auto_source(enabled: bool) -> Result<(), String> {
+    crate::plugins::auto_source(enabled)
+}
 pub fn set_list_plugin_enabled(id: String, enabled: bool) -> Result<(), String> {
     crate::plugins::enabled(id, enabled)
 }
