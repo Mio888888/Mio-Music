@@ -1496,30 +1496,37 @@ class _MioShellState extends State<MioShell> {
           (page == _Page.settings && _settingsPages.contains(_page)) ||
           (page == _Page.playlists &&
               (_page == _Page.savedPlaylist || _page == _Page.recent)));
-  final Set<_Page> _visitedPages = {_Page.discover};
-  Widget _retainedPage(_Page page, Widget child, {bool displayed = false}) {
-    if (_page == page || displayed || core.player?.routePreload == true) {
-      _visitedPages.add(page);
-    }
-    if (!_visitedPages.contains(page)) {
-      return const SizedBox.shrink();
-    }
-    return ExcludeFocus(
-      excluding:
-          (_page != page && !displayed) ||
-          _fullPlayer ||
-          _queueOpen ||
-          _backupOpen ||
-          _recognitionOpen,
-      child: TickerMode(
-        enabled:
-            (_page == page || displayed) &&
-            !_fullPlayer &&
-            !_queueOpen &&
-            !_backupOpen &&
-            !_recognitionOpen,
-        child: FocusScope(node: _pageScopes[page], child: child),
-      ),
+  Widget _retainedPage(
+    _Page page,
+    Widget Function() child, {
+    required Object layout,
+    bool displayed = false,
+  }) {
+    final shown = _page == page || displayed;
+    return _PageSlot(
+      shown: shown,
+      layout: layout,
+      // Building every page ahead costs memory a small TV does not have.
+      preloadAfter:
+          core.player?.routePreload == true &&
+              core.capabilities?.limitedMemory != true
+          ? Duration(milliseconds: 1500 + 150 * page.index)
+          : null,
+      builder: () {
+        final blocked =
+            !shown ||
+            _fullPlayer ||
+            _queueOpen ||
+            _backupOpen ||
+            _recognitionOpen;
+        return ExcludeFocus(
+          excluding: blocked,
+          child: TickerMode(
+            enabled: !blocked,
+            child: FocusScope(node: _pageScopes[page], child: child()),
+          ),
+        );
+      },
     );
   }
 
@@ -1565,238 +1572,257 @@ class _MioShellState extends State<MioShell> {
     onLocal: () => _go(_Page.local),
     onBackup: () => unawaited(_restoreBackup()),
   );
-  Widget _content(double width, bool wide, double rem) => IndexedStack(
-    index: wide && _page == _Page.settings
-        ? _Page.appearance.index
-        : _page.index,
-    children: [
-      _retainedPage(
-        _Page.discover,
-        DiscoveryView(
-          key: _discoveryKey,
-          onDetailsChanged: (visible) {
-            if (mounted && _discoveryDetails != visible) {
-              setState(() => _discoveryDetails = visible);
-            }
-          },
-          core: core,
-          palette: p,
-          // The queue and full player are overlays: closing the page's session
-          // behind them would drop an open playlist detail.
-          active: _page == _Page.discover && !_backupOpen,
-          ready: core.player != null,
-          sourceRevision: core.player?.sourceRevision ?? 0,
-          selectionRevision: core.player?.sourceSelectionRevision ?? 0,
-          selectedSource: core.player?.selectedSource ?? '',
-          viewportWidth: width,
-          guide: _guide(width, wide, rem),
-        ),
-      ),
-      _retainedPage(
-        _Page.appearance,
-        _compactPage(_Page.appearance, width),
-        displayed: wide && _page == _Page.settings,
-      ),
-      const SizedBox.shrink(), // _Page.queue is now an overlay; preserve route indexes.
-      for (final entry in [
-        (_Page.playlists, CatalogKind.playlists),
-        (_Page.local, CatalogKind.local),
-        (_Page.downloads, CatalogKind.downloads),
-        (_Page.savedPlaylist, CatalogKind.savedPlaylist),
-      ])
+  Widget _content(double width, bool wide, double rem) {
+    // Hidden pages are kept as last built, but still take part in layout.
+    final layout = (width, wide, core.player != null);
+    return IndexedStack(
+      index: wide && _page == _Page.settings
+          ? _Page.appearance.index
+          : _page.index,
+      children: [
         _retainedPage(
-          entry.$1,
-          CatalogView(
-            key: ValueKey(entry.$1),
-            kind: entry.$2,
+          _Page.discover,
+          layout: layout,
+          () => DiscoveryView(
+            key: _discoveryKey,
+            onDetailsChanged: (visible) {
+              if (mounted && _discoveryDetails != visible) {
+                setState(() => _discoveryDetails = visible);
+              }
+            },
             core: core,
             palette: p,
-            active: _page == entry.$1 && !_backupOpen,
+            // The queue and full player are overlays: closing the page's session
+            // behind them would drop an open playlist detail.
+            active: _page == _Page.discover && !_backupOpen,
             ready: core.player != null,
+            sourceRevision: core.player?.sourceRevision ?? 0,
+            selectionRevision: core.player?.sourceSelectionRevision ?? 0,
+            selectedSource: core.player?.selectedSource ?? '',
             viewportWidth: width,
-            playlistId: _selectedPlaylist,
-            onOpenPlaylist: (id) => _go(_Page.savedPlaylist, playlistId: id),
-            onPlaylistDeleted: _playlistDeleted,
-            onRecent: () => _go(_Page.recent),
+            guide: _guide(width, wide, rem),
           ),
         ),
-      _retainedPage(
-        _Page.search,
-        SearchView(
-          key: _searchKey,
-          onDetailsChanged: (visible) {
-            if (mounted && _searchDetails != visible) {
-              setState(() => _searchDetails = visible);
-            }
-          },
-          core: core,
-          palette: p,
-          viewportWidth: width,
-          query: _searchQuery,
-          request: _searchRequest,
-          active: _page == _Page.search && !_backupOpen,
-          ready: core.player != null,
-          sourceRevision: core.player?.sourceRevision ?? 0,
+        _retainedPage(
+          _Page.appearance,
+          layout: layout,
+          () => _compactPage(_Page.appearance, width),
+          displayed: wide && _page == _Page.settings,
         ),
-      ),
-      _retainedPage(
-        _Page.plugins,
-        (!wide || _cardSettings)
-            ? _compactPage(_Page.plugins, width)
-            : PluginsView(
-                core: core,
-                palette: p,
-                active:
-                    _page == _Page.plugins &&
-                    !_fullPlayer &&
-                    !_queueOpen &&
-                    !_backupOpen,
-                ready: core.player != null,
-                sourceRevision: core.player?.sourceRevision ?? 0,
-              ),
-      ),
-      _retainedPage(
-        _Page.recent,
-        RecentView(
-          core: core,
-          palette: p,
-          state: core.player,
-          viewportWidth: width,
-          active:
-              _page == _Page.recent &&
-              !_fullPlayer &&
-              !_queueOpen &&
-              !_backupOpen,
+        const SizedBox.shrink(), // _Page.queue is now an overlay; preserve route indexes.
+        for (final entry in [
+          (_Page.playlists, CatalogKind.playlists),
+          (_Page.local, CatalogKind.local),
+          (_Page.downloads, CatalogKind.downloads),
+          (_Page.savedPlaylist, CatalogKind.savedPlaylist),
+        ])
+          _retainedPage(
+            entry.$1,
+            layout: layout,
+            () => CatalogView(
+              key: ValueKey(entry.$1),
+              kind: entry.$2,
+              core: core,
+              palette: p,
+              active: _page == entry.$1 && !_backupOpen,
+              ready: core.player != null,
+              viewportWidth: width,
+              playlistId: _selectedPlaylist,
+              onOpenPlaylist: (id) => _go(_Page.savedPlaylist, playlistId: id),
+              onPlaylistDeleted: _playlistDeleted,
+              onRecent: () => _go(_Page.recent),
+            ),
+          ),
+        _retainedPage(
+          _Page.search,
+          layout: layout,
+          () => SearchView(
+            key: _searchKey,
+            onDetailsChanged: (visible) {
+              if (mounted && _searchDetails != visible) {
+                setState(() => _searchDetails = visible);
+              }
+            },
+            core: core,
+            palette: p,
+            viewportWidth: width,
+            query: _searchQuery,
+            request: _searchRequest,
+            active: _page == _Page.search && !_backupOpen,
+            ready: core.player != null,
+            sourceRevision: core.player?.sourceRevision ?? 0,
+          ),
         ),
-      ),
-      _retainedPage(
-        _Page.playbackSettings,
-        (!wide || _cardSettings)
-            ? _compactPage(_Page.playbackSettings, width)
-            : PlaybackSettingsView(
-                core: core,
-                palette: p,
-                viewportWidth: width,
-                ready: core.player != null,
-                active:
-                    _page == _Page.playbackSettings &&
-                    !_fullPlayer &&
-                    !_queueOpen &&
-                    !_backupOpen,
-              ),
-      ),
-      _retainedPage(
-        _Page.equalizer,
-        (!wide || _cardSettings)
-            ? _compactPage(_Page.equalizer, width)
-            : EqualizerView(
-                core: core,
-                palette: p,
-                viewportWidth: width,
-                ready: core.player != null,
-                active:
-                    _page == _Page.equalizer &&
-                    !_fullPlayer &&
-                    !_queueOpen &&
-                    !_backupOpen &&
-                    !_recognitionOpen,
-              ),
-      ),
-      _retainedPage(
-        _Page.audioEffects,
-        (!wide || _cardSettings)
-            ? _compactPage(_Page.audioEffects, width)
-            : AudioEffectsView(
-                onEqualizer: () => _go(_Page.equalizer),
-                core: core,
-                palette: p,
-                viewportWidth: width,
-                ready: core.player != null,
-                active:
-                    _page == _Page.audioEffects &&
-                    !_fullPlayer &&
-                    !_queueOpen &&
-                    !_backupOpen,
-              ),
-      ),
-      _retainedPage(
-        _Page.lyricSettings,
-        (!wide || _cardSettings)
-            ? _compactPage(_Page.lyricSettings, width)
-            : LyricSettingsView(
-                core: core,
-                palette: p,
-                viewportWidth: width,
-                ready: core.player != null,
-                active:
-                    _page == _Page.lyricSettings &&
-                    !_fullPlayer &&
-                    !_queueOpen &&
-                    !_backupOpen,
-              ),
-      ),
-      _retainedPage(
-        _Page.storageSettings,
-        (!wide || _cardSettings)
-            ? _compactPage(_Page.storageSettings, width)
-            : StorageSettingsView(
-                core: core,
-                palette: p,
-                viewportWidth: width,
-                ready: core.player != null,
-                active:
-                    _page == _Page.storageSettings &&
-                    !_fullPlayer &&
-                    !_queueOpen &&
-                    !_backupOpen,
-              ),
-      ),
-      _retainedPage(
-        _Page.about,
-        (!wide || _cardSettings)
-            ? _compactPage(_Page.about, width)
-            : ReleaseSettingsView(updates: core.updates, palette: p),
-      ),
-      _retainedPage(
-        _Page.visualSettings,
-        (!wide || _cardSettings)
-            ? _compactPage(_Page.visualSettings, width)
-            : VisualSettingsPage(
-                palette: p,
-                ready: core.player != null,
-                active:
-                    _page == _Page.visualSettings &&
-                    !_fullPlayer &&
-                    !_queueOpen &&
-                    !_backupOpen &&
-                    !_recognitionOpen,
-              ),
-      ),
-      _retainedPage(
-        _Page.settings,
-        wide ? const SizedBox.shrink() : _settingsList(width),
-      ),
-      _retainedPage(
-        _Page.musicSources,
-        _compactPage(_Page.musicSources, width),
-      ),
-      if (_page == _Page.recognition &&
-          !_fullPlayer &&
-          !_queueOpen &&
-          !_backupOpen &&
-          _artists.isEmpty)
-        RecognitionPage(
-          core: core,
-          palette: p,
-          onSearch: (query) {
-            _search.text = query;
-            _submitSearch();
-          },
-        )
-      else
-        const SizedBox.shrink(),
-    ],
-  );
+        _retainedPage(
+          _Page.plugins,
+          layout: layout,
+          () => (!wide || _cardSettings)
+              ? _compactPage(_Page.plugins, width)
+              : PluginsView(
+                  core: core,
+                  palette: p,
+                  active:
+                      _page == _Page.plugins &&
+                      !_fullPlayer &&
+                      !_queueOpen &&
+                      !_backupOpen,
+                  ready: core.player != null,
+                  sourceRevision: core.player?.sourceRevision ?? 0,
+                ),
+        ),
+        _retainedPage(
+          _Page.recent,
+          layout: layout,
+          () => RecentView(
+            core: core,
+            palette: p,
+            state: core.player,
+            viewportWidth: width,
+            active:
+                _page == _Page.recent &&
+                !_fullPlayer &&
+                !_queueOpen &&
+                !_backupOpen,
+          ),
+        ),
+        _retainedPage(
+          _Page.playbackSettings,
+          layout: layout,
+          () => (!wide || _cardSettings)
+              ? _compactPage(_Page.playbackSettings, width)
+              : PlaybackSettingsView(
+                  core: core,
+                  palette: p,
+                  viewportWidth: width,
+                  ready: core.player != null,
+                  active:
+                      _page == _Page.playbackSettings &&
+                      !_fullPlayer &&
+                      !_queueOpen &&
+                      !_backupOpen,
+                ),
+        ),
+        _retainedPage(
+          _Page.equalizer,
+          layout: layout,
+          () => (!wide || _cardSettings)
+              ? _compactPage(_Page.equalizer, width)
+              : EqualizerView(
+                  core: core,
+                  palette: p,
+                  viewportWidth: width,
+                  ready: core.player != null,
+                  active:
+                      _page == _Page.equalizer &&
+                      !_fullPlayer &&
+                      !_queueOpen &&
+                      !_backupOpen &&
+                      !_recognitionOpen,
+                ),
+        ),
+        _retainedPage(
+          _Page.audioEffects,
+          layout: layout,
+          () => (!wide || _cardSettings)
+              ? _compactPage(_Page.audioEffects, width)
+              : AudioEffectsView(
+                  onEqualizer: () => _go(_Page.equalizer),
+                  core: core,
+                  palette: p,
+                  viewportWidth: width,
+                  ready: core.player != null,
+                  active:
+                      _page == _Page.audioEffects &&
+                      !_fullPlayer &&
+                      !_queueOpen &&
+                      !_backupOpen,
+                ),
+        ),
+        _retainedPage(
+          _Page.lyricSettings,
+          layout: layout,
+          () => (!wide || _cardSettings)
+              ? _compactPage(_Page.lyricSettings, width)
+              : LyricSettingsView(
+                  core: core,
+                  palette: p,
+                  viewportWidth: width,
+                  ready: core.player != null,
+                  active:
+                      _page == _Page.lyricSettings &&
+                      !_fullPlayer &&
+                      !_queueOpen &&
+                      !_backupOpen,
+                ),
+        ),
+        _retainedPage(
+          _Page.storageSettings,
+          layout: layout,
+          () => (!wide || _cardSettings)
+              ? _compactPage(_Page.storageSettings, width)
+              : StorageSettingsView(
+                  core: core,
+                  palette: p,
+                  viewportWidth: width,
+                  ready: core.player != null,
+                  active:
+                      _page == _Page.storageSettings &&
+                      !_fullPlayer &&
+                      !_queueOpen &&
+                      !_backupOpen,
+                ),
+        ),
+        _retainedPage(
+          _Page.about,
+          layout: layout,
+          () => (!wide || _cardSettings)
+              ? _compactPage(_Page.about, width)
+              : ReleaseSettingsView(updates: core.updates, palette: p),
+        ),
+        _retainedPage(
+          _Page.visualSettings,
+          layout: layout,
+          () => (!wide || _cardSettings)
+              ? _compactPage(_Page.visualSettings, width)
+              : VisualSettingsPage(
+                  palette: p,
+                  ready: core.player != null,
+                  active:
+                      _page == _Page.visualSettings &&
+                      !_fullPlayer &&
+                      !_queueOpen &&
+                      !_backupOpen &&
+                      !_recognitionOpen,
+                ),
+        ),
+        _retainedPage(
+          _Page.settings,
+          layout: layout,
+          () => wide ? const SizedBox.shrink() : _settingsList(width),
+        ),
+        _retainedPage(
+          _Page.musicSources,
+          layout: layout,
+          () => _compactPage(_Page.musicSources, width),
+        ),
+        if (_page == _Page.recognition &&
+            !_fullPlayer &&
+            !_queueOpen &&
+            !_backupOpen &&
+            _artists.isEmpty)
+          RecognitionPage(
+            core: core,
+            palette: p,
+            onSearch: (query) {
+              _search.text = query;
+              _submitSearch();
+            },
+          )
+        else
+          const SizedBox.shrink(),
+      ],
+    );
+  }
 
   Widget _guide(double width, bool wide, double rem) {
     final gap = wide ? 24.0 : (width * .035).clamp(12.0, 16.0);
@@ -2883,6 +2909,74 @@ class _MioShellState extends State<MioShell> {
     _Page.storageSettings,
     _Page.about,
   };
+}
+
+/// One retained page. While hidden it returns the same widget, so changes in the
+/// shell do not rebuild it; showing it builds it from the current state again.
+class _PageSlot extends StatefulWidget {
+  final bool shown;
+
+  /// A hidden page is built again only when this changes.
+  final Object layout;
+
+  /// Build the page this long after start even if it was never shown.
+  final Duration? preloadAfter;
+  final Widget Function() builder;
+  const _PageSlot({
+    required this.shown,
+    required this.layout,
+    required this.preloadAfter,
+    required this.builder,
+  });
+  @override
+  State<_PageSlot> createState() => _PageSlotState();
+}
+
+class _PageSlotState extends State<_PageSlot> {
+  bool _built = false;
+  Widget? _hidden;
+  Timer? _preload;
+
+  void _schedulePreload() {
+    final delay = widget.preloadAfter;
+    if (_built || widget.shown || delay == null) {
+      _preload?.cancel();
+      _preload = null;
+      return;
+    }
+    // Pages are spread over separate frames instead of the first one.
+    _preload ??= Timer(delay, () => setState(() => _built = true));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _schedulePreload();
+  }
+
+  @override
+  void didUpdateWidget(_PageSlot old) {
+    super.didUpdateWidget(old);
+    if (old.layout != widget.layout) _hidden = null;
+    _schedulePreload();
+  }
+
+  @override
+  void dispose() {
+    _preload?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.shown) {
+      _built = true;
+      _hidden = null;
+      return widget.builder();
+    }
+    if (!_built) return const SizedBox.shrink();
+    return _hidden ??= widget.builder();
+  }
 }
 
 class _PlayIntent extends Intent {

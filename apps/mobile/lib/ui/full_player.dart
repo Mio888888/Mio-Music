@@ -118,7 +118,18 @@ class _FullPlayerState extends State<FullPlayer> with WidgetsBindingObserver {
   late final LibraryRefresh _favoriteRefresh;
   api.PlayerDetails? _session;
   api.LyricDocument? _document;
-  api.LyricClock? _clock;
+
+  /// Written several times a second while playing: the lyric view listens to it
+  /// directly so the player around it is not rebuilt.
+  final _clock = ValueNotifier<api.LyricClock?>(null);
+
+  /// Row of [_clock], for the preview that changes only when the row does.
+  final _activeRow = ValueNotifier<int>(0);
+  void _setClock(api.LyricClock? clock) {
+    _clock.value = clock;
+    _activeRow.value = clock?.activeRow ?? 0;
+  }
+
   Uint8List? _cover;
   double _backgroundBass = 0;
   bool _backgroundFailed = false;
@@ -253,7 +264,7 @@ class _FullPlayerState extends State<FullPlayer> with WidgetsBindingObserver {
       _loading = true;
       _error = null;
       _document = null;
-      _clock = null;
+      _setClock(null);
       _cover = null;
       _coverFailed = false;
       _favorite = null;
@@ -425,7 +436,7 @@ class _FullPlayerState extends State<FullPlayer> with WidgetsBindingObserver {
     try {
       final clock = await session.clock();
       if (!_valid(epoch)) return;
-      setState(() => _clock = clock);
+      _setClock(clock);
     } catch (_) {
       if (_valid(epoch)) {
         setState(
@@ -559,6 +570,8 @@ class _FullPlayerState extends State<FullPlayer> with WidgetsBindingObserver {
     _volumeLauncher.dispose();
     _volumeSlider.dispose();
     _release();
+    _clock.dispose();
+    _activeRow.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -955,20 +968,22 @@ class _FullPlayerState extends State<FullPlayer> with WidgetsBindingObserver {
                 child: Text(p.english ? 'Retry artwork' : '重试封面'),
               ),
             const SizedBox(height: 16),
-            _compactLyricsPreview(),
+            ValueListenableBuilder(
+              valueListenable: _activeRow,
+              builder: (context, active, _) => _compactLyricsPreview(active),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _compactLyricsPreview() {
+  Widget _compactLyricsPreview(int active) {
     final rows = _document?.rows ?? <api.LyricRow>[];
     final indices = [
       for (var i = 0; i < rows.length; i++)
         if (!rows[i].background && rows[i].text.trim().isNotEmpty) i,
     ];
-    final active = _clock?.activeRow ?? 0;
     var center = indices.lastIndexWhere((i) => i <= active);
     if (center < 0) center = 0;
     final message = _loading

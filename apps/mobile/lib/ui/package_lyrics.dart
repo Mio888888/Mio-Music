@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_lyric/flutter_lyric.dart' as lyric;
@@ -65,7 +66,7 @@ class _CoreProgress implements lyric.LyricPlaybackStatusSource {
 
 class MioPackageLyrics extends StatefulWidget {
   final api.LyricDocument document;
-  final api.LyricClock? clock;
+  final ValueListenable<api.LyricClock?> clock;
   final api.LyricStyleSettings style;
   final double fontSize;
   final double horizontalPadding;
@@ -113,6 +114,15 @@ class MioPackageLyricsState extends State<MioPackageLyrics>
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     _loadDocument();
+    widget.clock.addListener(_onClock);
+  }
+
+  // A clock sample only moves the progress source, which repaints the lyrics
+  // itself. The styles below change with playing/paused alone.
+  bool _playing = false;
+  void _onClock() {
+    _sync();
+    if (_playing != (widget.clock.value?.playing == true)) setState(() {});
   }
 
   Duration _time(double value) =>
@@ -164,7 +174,7 @@ class MioPackageLyricsState extends State<MioPackageLyrics>
   }
 
   void _sync() => _progress.update(
-    widget.clock,
+    widget.clock.value,
     enabled: _foreground && TickerMode.valuesOf(context).enabled,
     synced: widget.document.synced,
   );
@@ -177,6 +187,10 @@ class MioPackageLyricsState extends State<MioPackageLyrics>
   @override
   void didUpdateWidget(MioPackageLyrics oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.clock, widget.clock)) {
+      oldWidget.clock.removeListener(_onClock);
+      widget.clock.addListener(_onClock);
+    }
     if (!identical(oldWidget.document, widget.document) ||
         oldWidget.translation != widget.translation ||
         oldWidget.romanization != widget.romanization) {
@@ -259,6 +273,7 @@ class MioPackageLyricsState extends State<MioPackageLyrics>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.clock.removeListener(_onClock);
     _controller.dispose();
     _progress.dispose();
     _focus.dispose();
@@ -269,7 +284,7 @@ class MioPackageLyricsState extends State<MioPackageLyrics>
   Widget build(BuildContext context) {
     final policy = MioVisualPolicy.of(context);
     final animate = policy.animate && widget.document.synced;
-    final playing = widget.clock?.playing == true;
+    final playing = _playing = widget.clock.value?.playing == true;
     final base = lyric.LyricPresets.appleMusic;
     final preset = base.copyWith(
       textStyle: lyricTextStyle(
